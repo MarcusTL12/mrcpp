@@ -482,23 +482,29 @@ template <int D> void CompFunction<D>::upgradeToComplex(){
     func_ptr->isreal = 0;
 }
 
-template <int D> void CompFunction<D>::offloadToScratch(bool overwrite, bool local) {
+// Only implemented scratch relevant functions for D = 3 because mpi functions
+// are only implemented for D = 3
+template<> void CompFunction<3>::offloadToScratch(bool overwrite, bool local, bool global) {
     if (name.empty()) MSG_ABORT("CompFunction must have name set before offloading to scratch!");
 
     scratchIsLocal = local;
+    scratchIsGlobal = global;
 
+    // Must write to file before freeing
     if (overwrite or numComponentsInScratch != Ncomp()) {
-        // Must write to file before freeing
         numComponentsInScratch = Ncomp();
 
-        for (int i = 0; i < Ncomp(); i++) {
-            std::stringstream fname;
-            fname << getScratchDir(local) << name << "_comp_" << i;
-            if (isreal()) {
-                CompD[i]->saveTree(fname.str());
-            }
-            if (iscomplex()) {
-                CompC[i]->saveTree(fname.str());
+        if ((global and ((local and mpi::share_master()) or (not local and mpi::grand_master()))) or mpi::my_func(this)) {
+            MSG_INFO("Rank: " << mpi::wrk_rank << " writing function " << name);
+            for (int i = 0; i < Ncomp(); i++) {
+                std::stringstream fname;
+                fname << getScratchDir(local) << name << "_comp_" << i;
+                if (isreal()) {
+                    CompD[i]->saveTree(fname.str());
+                }
+                if (iscomplex()) {
+                    CompC[i]->saveTree(fname.str());
+                }
             }
         }
     }
@@ -512,34 +518,63 @@ template <int D> void CompFunction<D>::offloadToScratch(bool overwrite, bool loc
     }
 }
 
-template <int D> void CompFunction<D>::restoreFromScratch(bool overwrite) {
+template<> void CompFunction<3>::restoreFromScratch(bool overwrite) {
     bool hasScratch = numComponentsInScratch == Ncomp();
 
     if (not hasScratch and overwrite) MSG_ABORT("Attempting to restore CompFunction from scratch, but no scratch has not been written!");
 
-    for (int i = 0; i < Ncomp(); i++) {
-        std::stringstream fname;
-        fname << getScratchDir(scratchIsLocal) << name << "_comp_" << i;
-        if (isreal()) {
-            bool hasData = CompD[i] != nullptr;
-            if (not hasScratch and not hasData) MSG_ABORT("Attempting to restore CompFunction from scratch, but no scratch has not been written!");
-            if (not hasData) CompD[i] = new FunctionTree<D, double>(*defaultCompMRA<D>, func_ptr->shared_mem_real);
-            if (not hasData or overwrite) CompD[i]->loadTree(fname.str());
+    bool did_read{false};
+
+    // If not shared, everyone can just read the file
+    if (not isShared()) {
+        MSG_INFO("Rank: " << mpi::wrk_rank << " loading function " << name);
+        did_read = true;
+        for (int i = 0; i < Ncomp(); i++) {
+            std::stringstream fname;
+            fname << getScratchDir(scratchIsLocal) << name << "_comp_" << i;
+            if (isreal()) {
+                bool hasData = CompD[i] != nullptr;
+                if (not hasScratch and not hasData) MSG_ABORT("Attempting to restore CompFunction from scratch, but no scratch has not been written!");
+                if (not hasData) CompD[i] = new FunctionTree<3, double>(*defaultCompMRA<3>, func_ptr->shared_mem_real);
+                if (not hasData or overwrite) CompD[i]->loadTree(fname.str());
+            }
+            if (iscomplex()) {
+                bool hasData = CompC[i] != nullptr;
+                if (not hasScratch and not hasData) MSG_ABORT("Attempting to restore CompFunction from scratch, but no scratch has not been written!");
+                if (not hasData)CompC[i] = new FunctionTree<3, ComplexDouble>(*defaultCompMRA<3>, func_ptr->shared_mem_cplx);
+                if (not hasData or overwrite)CompC[i]->loadTree(fname.str());
+            }
         }
-        if (iscomplex()) {
-            bool hasData = CompC[i] != nullptr;
-            if (not hasScratch and not hasData) MSG_ABORT("Attempting to restore CompFunction from scratch, but no scratch has not been written!");
-            if (not hasData)CompC[i] = new FunctionTree<D, ComplexDouble>(*defaultCompMRA<D>, func_ptr->shared_mem_cplx);
-            if (not hasData or overwrite)CompC[i]->loadTree(fname.str());
+    }
+
+    // If shared function, need to broadcast file read
+    if (isShared()) {
+        MSG_INFO("Sharing loaded function (rank: " << mpi::wrk_rank << ")");
+        if (not did_read) alloc(Ncomp());
+
+        if (not scratchIsLocal) {
+            // Only grand master read the file
+            // Grand master send function to all share masters
+            mpi::broadcast_function(*this, mpi::comm_sh_group);
         }
+        
+        // Share masters send function to their sharing ranks
+        mpi::share_function(*this, 0, 56789, mpi::comm_share);
+
+        MSG_INFO("Done sharing loaded function (rank: " << mpi::wrk_rank << ")");
     }
 }
 
 template <int D> void CompFunction<D>::clearScratch() {
-    for (int i = 0; i < numComponentsInScratch; i++) {
-        std::stringstream fname;
-        fname << getScratchDir(scratchIsLocal) << name << "_comp_" << i << ".tree";
-        std::remove(fname.str().c_str());
+    if (numComponentsInScratch != Ncomp()) return;
+
+    // Only responsible rank should delete file.
+    if ((scratchIsGlobal and ((scratchIsLocal and mpi::share_master()) or (not scratchIsLocal and mpi::grand_master()))) or mpi::my_func(rank())) {
+        for (int i = 0; i < numComponentsInScratch; i++) {
+            std::stringstream fname;
+            fname << getScratchDir(scratchIsLocal) << name << "_comp_" << i << ".tree";
+            std::remove(fname.str().c_str());
+        }
     }
 
     numComponentsInScratch = 0;

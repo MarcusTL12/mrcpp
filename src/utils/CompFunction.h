@@ -131,8 +131,10 @@ public:
     FunctionTree<D, double> **CompD;        //  = func_ptr->real so that we can use name CompD instead of func_ptr.real
     FunctionTree<D, ComplexDouble> **CompC; // = func_ptr->cplx
 
+    // Data used for scratch
     std::string name; // Used to store data in scratch
-    bool scratchIsLocal{false};
+    bool scratchIsLocal{false}; // Whether file is in local or shared scratch
+    bool scratchIsGlobal{false}; // Whether the function is expected to be equal on all ranks
     int numComponentsInScratch{0}; // Used to determine how many components to load when restoring from scratch
 
     // additional data that describe each component (defined by user):
@@ -197,7 +199,7 @@ public:
     std::shared_ptr<mrcpp::TreePtr<D>> func_ptr;
     void upgradeToComplex();
 
-    void offloadToScratch(bool overwrite = false, bool local = false);
+    void offloadToScratch(bool overwrite = false, bool local = false, bool global = false);
     void restoreFromScratch(bool overwrite = false);
     void clearScratch();
 
