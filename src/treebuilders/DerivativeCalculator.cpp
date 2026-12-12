@@ -97,7 +97,7 @@ template <int D, typename T> void DerivativeCalculator<D, T>::calcNode(MWNode<D,
     os.setFIndex(inpNode.nodeIndex);
     for (int ft = 0; ft < nComp; ft++) {
         double fNorm = inpNode.getComponentNorm(ft);
-        if (fNorm < MachineZero) { continue; } // Absolute on purpose: this form has no input tree norm (MRChem GGA gradients)
+        if (fNorm < MachineZero) { continue; } // Absolute on purpose: inpNode need not belong to fTree (MRChem GGA makepot), so its norm is no reference
         os.setFComponent(ft);
         for (int gt = 0; gt < nComp; gt++) {
             os.setGComponent(gt);
