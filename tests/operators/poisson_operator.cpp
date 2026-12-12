@@ -34,6 +34,7 @@
 #include "treebuilders/CrossCorrelationCalculator.h"
 #include "treebuilders/OperatorAdaptor.h"
 #include "treebuilders/TreeBuilder.h"
+#include "treebuilders/add.h"
 #include "treebuilders/apply.h"
 #include "treebuilders/grid.h"
 #include "treebuilders/multiply.h"
@@ -151,6 +152,39 @@ TEST_CASE("Apply Poisson's operator", "[apply_poisson], [poisson_operator], [mw_
 
     finalize(&fFunc);
     finalize(&mra);
+}
+
+// Scaling by a power of two is exact in floating point, so P[s f]/s must equal P[f] bit for bit. The old absolute screen
+// of the input blocks (fNorm < MachineZero) dropped the small blocks of s f. Root-only grids: no output screen acts.
+TEST_CASE("Apply Poisson's operator scale invariant", "[apply_poisson_scaled], [poisson_operator], [mw_operator]") {
+    const double prec = 1.0e-2;
+    BoundingBox<3> world(0, {-1, -1, -1}, {2, 2, 2});
+    InterpolatingBasis basis(3);
+    MultiResolutionAnalysis<3> mra(world, basis);
+    GaussFunc<3> fFunc(1.0, 1.0, {0.1, -0.2, 0.3});
+
+    PoissonOperator P(mra, prec);
+    FunctionTree<3> fTree(mra);
+    project(prec, fTree, fFunc);
+    FunctionTree<3> gTree(mra);
+    apply(prec, gTree, P, fTree);
+
+    const double s = std::ldexp(1.0, -40);
+    FunctionTree<3> sfTree(mra);
+    fTree.deep_copy(&sfTree);
+    sfTree.rescale(s);
+    FunctionTree<3> sgTree(mra);
+    apply(prec, sgTree, P, sfTree);
+    sgTree.rescale(1.0 / s);
+
+    FunctionTreeVector<3> vec;
+    vec.push_back(std::make_tuple(1.0, &sgTree));
+    vec.push_back(std::make_tuple(-1.0, &gTree));
+    FunctionTree<3> errTree(mra);
+    build_grid(errTree, vec);
+    add(-1.0, errTree, vec);
+    REQUIRE(gTree.getSquareNorm() > 0.0);
+    REQUIRE(errTree.getSquareNorm() == 0.0);
 }
 
 TEST_CASE("Apply Periodic Poisson' operator", "[apply_periodic_Poisson], [poisson_operator], [mw_operator]") {

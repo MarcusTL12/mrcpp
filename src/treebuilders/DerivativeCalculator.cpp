@@ -138,7 +138,7 @@ template <int D, typename T> void DerivativeCalculator<D, T>::calcNode(MWNode<D,
         os.setFIndex(fIdx);
         for (int ft = 0; ft < nComp; ft++) {
             double fNorm = fNode.getComponentNorm(ft);
-            if (fSqNorm > 0.0 ? fNorm <= fThrs : fNorm < MachineZero) { continue; }
+            if (fNorm <= fThrs) { continue; }
             os.setFComponent(ft);
             for (int gt = 0; gt < nComp; gt++) {
                 os.setGComponent(gt);

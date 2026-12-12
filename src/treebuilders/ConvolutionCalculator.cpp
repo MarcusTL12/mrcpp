@@ -259,7 +259,7 @@ template <int D, typename T> void ConvolutionCalculator<D, T>::calcNode(MWNode<D
         os.setFIndex(fIdx);
         for (int ft = 0; ft < this->nComp; ft++) {
             double fNorm = fNode.getComponentNorm(ft);
-            if (fSqNorm > 0.0 ? fNorm <= fThrs : fNorm < MachineZero) { continue; }
+            if (fNorm <= fThrs) { continue; }
             os.setFComponent(ft);
             for (int gt = 0; gt < this->nComp; gt++) {
                 if (o_depth == 0 or gt != 0 or ft != 0) {
