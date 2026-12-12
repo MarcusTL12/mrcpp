@@ -97,7 +97,7 @@ template <int D, typename T> void DerivativeCalculator<D, T>::calcNode(MWNode<D,
     os.setFIndex(inpNode.nodeIndex);
     for (int ft = 0; ft < nComp; ft++) {
         double fNorm = inpNode.getComponentNorm(ft);
-        if (fNorm < MachineZero) { continue; } // Could this be used outside the loop?
+        if (fNorm < MachineZero) { continue; } // Absolute on purpose: this form has no input tree norm (MRChem GGA gradients)
         os.setFComponent(ft);
         for (int gt = 0; gt < nComp; gt++) {
             os.setGComponent(gt);
@@ -128,6 +128,9 @@ template <int D, typename T> void DerivativeCalculator<D, T>::calcNode(MWNode<D,
 
     this->calc_t[mrcpp_get_thread_num()].resume();
 
+    // Screen input blocks relative to the norm of the input function, so that the result scales with it
+    double fSqNorm = this->fTree->getSquareNorm();
+    double fThrs = (fSqNorm > 0.0) ? MachineZero * std::sqrt(fSqNorm) : MachineZero;
     for (size_t n = 0; n < fBand.size(); n++) {
         MWNode<D, T> &fNode = *fBand[n];
         NodeIndex<D> &fIdx = idx_band[n];
@@ -135,7 +138,7 @@ template <int D, typename T> void DerivativeCalculator<D, T>::calcNode(MWNode<D,
         os.setFIndex(fIdx);
         for (int ft = 0; ft < nComp; ft++) {
             double fNorm = fNode.getComponentNorm(ft);
-            if (fNorm < MachineZero) { continue; }
+            if (fSqNorm > 0.0 ? fNorm <= fThrs : fNorm < MachineZero) { continue; }
             os.setFComponent(ft);
             for (int gt = 0; gt < nComp; gt++) {
                 os.setGComponent(gt);

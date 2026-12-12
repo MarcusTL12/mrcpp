@@ -494,4 +494,48 @@ TEST_CASE("Divergence operator", "[derivative_operator], [divergence_operator]")
     delete mra;
 }
 
+// Scaling by a power of two is exact in floating point and commutes with every operation, so O[s f]/s must equal O[f] bit for bit.
+// The old absolute MachineZero screen dropped blocks of s f (at s = 2^-50 all of them).
+template <int D> void testDifferentiationScaleInvariance() {
+    auto mra = initializeMRA<D>();
+    Coord<D> r_0;
+    for (auto &x : r_0) x = pi;
+    auto f = [r_0](const Coord<D> &r) {
+        double R = math_utils::calc_distance<D>(r, r_0);
+        return std::exp(-R * R);
+    };
+
+    FunctionTree<D> f_tree(*mra);
+    project<D, double>(1.0e-4, f_tree, f);
+    ABGVOperator<D> diff(*mra, 0.5, 0.5);
+    FunctionTree<D> df_tree(*mra);
+    apply(df_tree, diff, f_tree, 0);
+    REQUIRE(df_tree.getSquareNorm() > 0.0);
+
+    for (int k : {30, 50}) {
+        const double s = std::ldexp(1.0, -k);
+        FunctionTree<D> sf_tree(*mra);
+        f_tree.deep_copy(&sf_tree);
+        sf_tree.rescale(s);
+        FunctionTree<D> dsf_tree(*mra);
+        apply(dsf_tree, diff, sf_tree, 0);
+        dsf_tree.rescale(1.0 / s);
+
+        FunctionTreeVector<D> vec;
+        vec.push_back(std::make_tuple(1.0, &dsf_tree));
+        vec.push_back(std::make_tuple(-1.0, &df_tree));
+        FunctionTree<D> err_tree(*mra);
+        build_grid(err_tree, vec);
+        add(-1.0, err_tree, vec);
+        REQUIRE(err_tree.getSquareNorm() == 0.0);
+    }
+    delete mra;
+}
+
+TEST_CASE("ABGV differentiation is scale invariant", "[derivative_operator], [scale_invariance]") {
+    SECTION("3D") {
+        testDifferentiationScaleInvariance<3>();
+    }
+}
+
 } // namespace derivative_operator

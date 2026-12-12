@@ -249,6 +249,9 @@ template <int D, typename T> void ConvolutionCalculator<D, T>::calcNode(MWNode<D
     os.gThreshold = gThrs;
 
     this->calc_t[mrcpp_get_thread_num()]->resume();
+    // Screen input blocks relative to the norm of the input function, so that the result scales with it
+    double fSqNorm = this->fTree->getSquareNorm();
+    double fThrs = (fSqNorm > 0.0) ? MachineZero * std::sqrt(fSqNorm) : MachineZero;
     for (size_t n = 0; n < fBand->size(); n++) {
         MWNode<D, T> &fNode = *(*fBand)[n];
         NodeIndex<D> &fIdx = idx_band[n];
@@ -256,7 +259,7 @@ template <int D, typename T> void ConvolutionCalculator<D, T>::calcNode(MWNode<D
         os.setFIndex(fIdx);
         for (int ft = 0; ft < this->nComp; ft++) {
             double fNorm = fNode.getComponentNorm(ft);
-            if (fNorm < MachineZero) { continue; }
+            if (fSqNorm > 0.0 ? fNorm <= fThrs : fNorm < MachineZero) { continue; }
             os.setFComponent(ft);
             for (int gt = 0; gt < this->nComp; gt++) {
                 if (o_depth == 0 or gt != 0 or ft != 0) {
