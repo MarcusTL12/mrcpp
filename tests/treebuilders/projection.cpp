@@ -183,7 +183,7 @@ TEST_CASE("Crop FunctionTree", "[function_tree], [crop]") {
 }
 
 SCENARIO("Cropping keeps every branch node that passes the split check", "[function_tree], [crop]") {
-    // Item 18: a crop deleted all children of a node as soon as one child was an end node
+    // crop must not delete a subtree that holds a node above the threshold (as when it stopped at the first end-node child)
     Printer::init(0);
     const double prec = 1.0e-3;
     BoundingBox<3> world(-3, {-1, -1, -1}, {2, 2, 2});
@@ -199,8 +199,7 @@ SCENARIO("Cropping keeps every branch node that passes the split check", "[funct
     FunctionTree<3> tree(mra);
     project<3, double>(1.0e-6, tree, f);
     FunctionTree<3> fine(mra);
-    copy_grid(fine, tree);
-    copy_func(fine, tree);
+    tree.deep_copy(&fine);
 
     // branch nodes that pass the split check, by index (crop moves nodes in memory)
     std::vector<NodeIndex<3>> keep;

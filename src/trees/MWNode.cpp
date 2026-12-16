@@ -669,7 +669,7 @@ template <int D, typename T> void MWNode<D, T>::reCompress() {
     }
 }
 
-/** @brief Crop all children first, then remove them if they are all end nodes and this node is below the precision threshold
+/** @brief Crop the children, then delete them if all are end nodes and this node is below the threshold
  *
  * @param[in] prec: precision required
  * @param[in] splitFac: factor used in the split check (larger factor means tighter threshold for finer nodes)
