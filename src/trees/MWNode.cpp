@@ -669,25 +669,21 @@ template <int D, typename T> void MWNode<D, T>::reCompress() {
     }
 }
 
-/** @brief Recurse down until an EndNode is found, and then crop children below the given precision threshold
+/** @brief Crop all children first, then remove them if they are all end nodes and this node is below the precision threshold
  *
  * @param[in] prec: precision required
  * @param[in] splitFac: factor used in the split check (larger factor means tighter threshold for finer nodes)
  * @param[in] absPrec: flag to switch from relative (false) to absolute (true) precision.
  */
 template <int D, typename T> bool MWNode<D, T>::crop(double prec, double splitFac, bool absPrec) {
-    if (this->isEndNode()) {
+    if (this->isEndNode()) return true;
+    bool allEnd = true;
+    for (int i = 0; i < this->getTDim(); i++) {
+        if (not this->children[i]->crop(prec, splitFac, absPrec)) allEnd = false;
+    }
+    if (allEnd and not tree_utils::split_check(*this, prec, splitFac, absPrec)) {
+        this->deleteChildren();
         return true;
-    } else {
-        for (int i = 0; i < this->getTDim(); i++) {
-            MWNode<D, T> &child = *this->children[i];
-            if (child.crop(prec, splitFac, absPrec)) {
-                if (tree_utils::split_check(*this, prec, splitFac, absPrec) == false) {
-                    this->deleteChildren();
-                    return true;
-                }
-            }
-        }
     }
     return false;
 }

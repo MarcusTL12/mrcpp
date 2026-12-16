@@ -23,15 +23,20 @@
  * <https://mrcpp.readthedocs.io/>
  */
 
+#include <set>
+
 #include "catch2/catch_all.hpp"
 
 #include "factory_functions.h"
 
 #include "functions/function_utils.h"
 
+#include "treebuilders/add.h"
 #include "treebuilders/grid.h"
 #include "treebuilders/multiply.h"
 #include "treebuilders/project.h"
+#include "trees/MWNode.h"
+#include "utils/tree_utils.h"
 
 using namespace mrcpp;
 
@@ -175,6 +180,59 @@ TEST_CASE("Crop FunctionTree", "[function_tree], [crop]") {
 
     const int nodes_22 = tree_2.getNNodes();
     REQUIRE(nodes_22 < nodes_21);
+}
+
+SCENARIO("Cropping keeps every branch node that passes the split check", "[function_tree], [crop]") {
+    // Item 18: a crop deleted all children of a node as soon as one child was an end node
+    Printer::init(0);
+    const double prec = 1.0e-3;
+    BoundingBox<3> world(-3, {-1, -1, -1}, {2, 2, 2});
+    MultiResolutionAnalysis<3> mra(world, LegendreBasis(5));
+    auto f = [](const Coord<3> &r) { // broad plus narrow Gaussian
+        double c[3] = {0.31, 0.37, -0.29}, e[3] = {-0.43, 0.12, 0.55}, c2 = 0.0, e2 = 0.0;
+        for (int i = 0; i < 3; i++) {
+            c2 += (r[i] - c[i]) * (r[i] - c[i]);
+            e2 += (r[i] - e[i]) * (r[i] - e[i]);
+        }
+        return std::exp(-3.0 * e2) + std::exp(-3.0e3 * c2);
+    };
+    FunctionTree<3> tree(mra);
+    project<3, double>(1.0e-6, tree, f);
+    FunctionTree<3> fine(mra);
+    copy_grid(fine, tree);
+    copy_func(fine, tree);
+
+    // branch nodes that pass the split check, by index (crop moves nodes in memory)
+    std::vector<NodeIndex<3>> keep;
+    int nTrigger = 0; // passing nodes under a failing parent: necessary for the bug
+    std::set<NodeIndex<3>> seen;
+    for (int n = 0; n < tree.getNEndNodes(); n++) {
+        MWNode<3> *node = &tree.getEndMWNode(n);
+        while (node->hasParent()) {
+            node = &node->getMWParent();
+            if (not seen.insert(node->getNodeIndex()).second) break;
+            if (not tree_utils::split_check(*node, prec, 1.0, false)) continue;
+            keep.push_back(node->getNodeIndex());
+            if (node->hasParent() and not tree_utils::split_check(node->getMWParent(), prec, 1.0, false)) nTrigger++;
+        }
+    }
+    REQUIRE(nTrigger > 0);
+
+    tree.crop(prec, 1.0, false);
+    THEN("those nodes are still branch nodes") {
+        int nLost = 0;
+        for (auto &idx : keep) {
+            const MWNode<3> &node = tree.getNodeOrEndNode(idx);
+            if (node.getScale() != idx.getScale() or not node.isBranchNode()) nLost++;
+        }
+        REQUIRE(nLost == 0);
+    }
+    THEN("the cropped function is within the precision") {
+        FunctionTree<3> diff(mra);
+        copy_grid(diff, fine);
+        add(-1.0, diff, 1.0, fine, -1.0, tree);
+        REQUIRE(std::sqrt(diff.getSquareNorm() / fine.getSquareNorm()) < prec);
+    }
 }
 
 } // namespace projection
