@@ -17,12 +17,16 @@ using namespace std;
 
     int64_t const bank_piece = 1 << 27; // doubles per message (1 GiB), so the int MPI count cannot overflow
 
-    void send_doubles(const double *data, int64_t size, int dst, int tag, MPI_Comm comm) {
-        for (int64_t off = 0; off < size; off += bank_piece) MPI_Send(data + off, static_cast<int>(std::min(bank_piece, size - off)), MPI_DOUBLE, dst, tag, comm);
+    static void send_doubles(const double *data, int64_t size, int dst, int tag, MPI_Comm comm) {
+        for (int64_t off = 0; off < size; off += bank_piece) {
+            MPI_Send(data + off, static_cast<int>(std::min(bank_piece, size - off)), MPI_DOUBLE, dst, tag, comm);
+        }
     }
 
-    void recv_doubles(double *data, int64_t size, int src, int tag, MPI_Comm comm) {
-        for (int64_t off = 0; off < size; off += bank_piece) MPI_Recv(data + off, static_cast<int>(std::min(bank_piece, size - off)), MPI_DOUBLE, src, tag, comm, MPI_STATUS_IGNORE);
+    static void recv_doubles(double *data, int64_t size, int src, int tag, MPI_Comm comm) {
+        for (int64_t off = 0; off < size; off += bank_piece) {
+            MPI_Recv(data + off, static_cast<int>(std::min(bank_piece, size - off)), MPI_DOUBLE, src, tag, comm, MPI_STATUS_IGNORE);
+        }
     }
 #endif
 
@@ -1024,7 +1028,7 @@ int BankAccount::get_nodeblock(int nodeid, double *data, std::vector<int> &idVec
     idVec.resize(static_cast<int>(metadata_block[1]));
     int64_t size = metadata_block[2];
     if (size > 0) MPI_Recv(idVec.data(), static_cast<int>(metadata_block[1]), MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
-    recv_doubles(reinterpret_cast<double *>(data), size, bankmaster[nodeid % bank_size], 3, comm_bank);
+    recv_doubles(data, size, bankmaster[nodeid % bank_size], 3, comm_bank);
 #else
     (void)nodeid;
     (void)data;
@@ -1073,7 +1077,7 @@ int BankAccount::get_orbblock(int orbid, double *&data, std::vector<int> &nodeid
     int64_t totsize = metadata_block[2];
     if (totsize > 0) MPI_Recv(nodeidVec.data(), static_cast<int>(metadata_block[1]), MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
     data = new double[totsize];
-    recv_doubles(reinterpret_cast<double *>(data), totsize, bankmaster[nodeid % bank_size], 3, comm_bank);
+    recv_doubles(data, totsize, bankmaster[nodeid % bank_size], 3, comm_bank);
 #else
     (void)orbid;
     (void)data;
