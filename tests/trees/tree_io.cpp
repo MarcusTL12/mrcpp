@@ -105,6 +105,8 @@ SCENARIO("FunctionTree IO", "[tree_io], [trees]") {
             REQUIRE(g_tree.integrate() == Catch::Approx(ref_charge).epsilon(1.0e-12));
             REQUIRE(g_tree.getSquareNorm() == Catch::Approx(ref_norm).epsilon(1.0e-12));
             REQUIRE(g_tree.getNNodes() == ref_nodes);
+            Coord<3> r{0.1, 0.2, -0.3}; // off-centre: totals would not see swapped nodes
+            REQUIRE(g_tree.evalf(r) == Catch::Approx(f_tree.evalf(r)).epsilon(1.0e-12));
         }
     }
     // Delete saved file
