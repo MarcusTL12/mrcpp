@@ -94,6 +94,19 @@ SCENARIO("FunctionTree IO", "[tree_io], [trees]") {
             }
         }
     }
+    WHEN("the end values are copied to a tree with the same grid") {
+        Eigen::VectorXd values;
+        f_tree.getEndValues(values);
+        FunctionTree<3> g_tree(*mra);
+        copy_grid(g_tree, f_tree);
+        g_tree.setEndValues(values);
+        THEN("the new tree is identical to the old") {
+            REQUIRE(values.size() == f_tree.getNEndNodes() * f_tree.getTDim() * f_tree.getKp1_d());
+            REQUIRE(g_tree.integrate() == Catch::Approx(ref_charge).epsilon(1.0e-12));
+            REQUIRE(g_tree.getSquareNorm() == Catch::Approx(ref_norm).epsilon(1.0e-12));
+            REQUIRE(g_tree.getNNodes() == ref_nodes);
+        }
+    }
     // Delete saved file
     remove("f.tree");
 

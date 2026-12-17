@@ -837,7 +837,7 @@ template <int D, typename T> void FunctionTree<D, T>::map(FMap<T, T> fmap) {
 template <int D, typename T> void FunctionTree<D, T>::getEndValues(Eigen::Matrix<T, Eigen::Dynamic, 1> &data) {
     if (this->getNGenNodes() != 0) MSG_ABORT("GenNodes not cleared");
     int nNodes = this->getNEndNodes();
-    int nCoefs = this->getTDim() * this->getKp1_d();
+    Eigen::Index nCoefs = this->getTDim() * this->getKp1_d(); // Eigen::Index: nNodes * nCoefs can exceed INT_MAX
     data = VectorXd::Zero(nNodes * nCoefs);
     for (int n = 0; n < nNodes; n++) {
         MWNode<D, T> &node = getEndFuncNode(n);
@@ -853,7 +853,7 @@ template <int D, typename T> void FunctionTree<D, T>::getEndValues(Eigen::Matrix
 template <int D, typename T> void FunctionTree<D, T>::setEndValues(Eigen::Matrix<T, Eigen::Dynamic, 1> &data) {
     if (this->getNGenNodes() != 0) MSG_ABORT("GenNodes not cleared");
     int nNodes = this->getNEndNodes();
-    int nCoefs = this->getTDim() * this->getKp1_d();
+    Eigen::Index nCoefs = this->getTDim() * this->getKp1_d(); // Eigen::Index: nNodes * nCoefs can exceed INT_MAX
     for (int i = 0; i < nNodes; i++) {
         MWNode<D, T> &node = getEndFuncNode(i);
         const T *c = data.segment(i * nCoefs, nCoefs).data();
