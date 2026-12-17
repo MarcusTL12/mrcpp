@@ -102,11 +102,19 @@ template <int D, typename T> void send_tree(FunctionTree<D, T> &tree, int dst, i
         println(10, " Sending " << nChunks << " chunks");
     }
 
+    // one element is one node's coefficients, so the count fits in int even when the chunk exceeds INT_MAX bytes
+    MPI_Datatype nodeCoefs;
+    if (coeff) {
+        MPI_Type_contiguous(allocator.getNCoefs() * sizeof(T), MPI_BYTE, &nodeCoefs);
+        MPI_Type_commit(&nodeCoefs);
+    }
+
     Timer t1;
     for (int iChunk = 0; iChunk < nChunks; iChunk++) {
         MPI_Send(allocator.getNodeChunk(iChunk), allocator.getNodeChunkSize(), MPI_BYTE, dst, tag + iChunk + 1, comm);
-        if (coeff) MPI_Send(allocator.getCoefChunk(iChunk), allocator.getCoefChunkSize(), MPI_BYTE, dst, tag + iChunk + 1001, comm);
+        if (coeff) MPI_Send(allocator.getCoefChunk(iChunk), allocator.getMaxNodesPerChunk(), nodeCoefs, dst, tag + iChunk + 1001, comm);
     }
+    if (coeff) MPI_Type_free(&nodeCoefs);
     println(10, " Time send                   " << std::setw(30) << t1.elapsed());
 #else
     (void)tree;
@@ -144,10 +152,19 @@ template <int D, typename T> void recv_tree(FunctionTree<D, T> &tree, int src, i
     Timer t1;
     tree.deleteRootNodes();
     allocator.init(nChunks, coeff);
+
+    // one element is one node's coefficients, so the count fits in int even when the chunk exceeds INT_MAX bytes
+    MPI_Datatype nodeCoefs;
+    if (coeff) {
+        MPI_Type_contiguous(allocator.getNCoefs() * sizeof(T), MPI_BYTE, &nodeCoefs);
+        MPI_Type_commit(&nodeCoefs);
+    }
+
     for (int iChunk = 0; iChunk < nChunks; iChunk++) {
         MPI_Recv(allocator.getNodeChunk(iChunk), allocator.getNodeChunkSize(), MPI_BYTE, src, tag + iChunk + 1, comm, &status);
-        if (coeff) MPI_Recv(allocator.getCoefChunk(iChunk), allocator.getCoefChunkSize(), MPI_BYTE, src, tag + iChunk + 1001, comm, &status);
+        if (coeff) MPI_Recv(allocator.getCoefChunk(iChunk), allocator.getMaxNodesPerChunk(), nodeCoefs, src, tag + iChunk + 1001, comm, &status);
     }
+    if (coeff) MPI_Type_free(&nodeCoefs);
     println(10, " Time receive                " << std::setw(30) << t1.elapsed());
 
     Timer t2;

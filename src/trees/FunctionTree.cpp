@@ -392,7 +392,7 @@ template <int D, typename T> void FunctionTree<D, T>::saveTree(const std::string
     // Write tree data, chunk by chunk
     for (int iChunk = 0; iChunk < nChunks; iChunk++) {
        f.write((char *)allocator.getNodeChunk(iChunk), allocator.getNodeChunkSize());
-       f.write((char *)allocator.getCoefChunk(iChunk), allocator.getCoefChunkSize());
+       f.write((char *)allocator.getCoefChunk(iChunk), static_cast<std::streamsize>(allocator.getCoefChunkSize()));
     }
     f.close();
     print::time(10, "Time write", t1);
@@ -422,7 +422,7 @@ template <int D, typename T> void FunctionTree<D, T>::loadTree(const std::string
     allocator.init(nChunks);
     for (int iChunk = 0; iChunk < nChunks; iChunk++) {
         f.read((char *)allocator.getNodeChunk(iChunk), allocator.getNodeChunkSize());
-        f.read((char *)allocator.getCoefChunk(iChunk), allocator.getCoefChunkSize());
+        f.read((char *)allocator.getCoefChunk(iChunk), static_cast<std::streamsize>(allocator.getCoefChunkSize()));
     }
     f.close();
     print::time(10, "Time read tree", t1);

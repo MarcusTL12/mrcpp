@@ -279,7 +279,7 @@ template <int D, typename T> int NodeAllocator<D, T>::deleteUnusedChunks() {
 
     if (isShared()) {
         // shared coefficients cannot be fully deallocated, only pointer is moved.
-        getMemory().sh_end_ptr -= (nChunksTotal - nChunksUsed) * this->coefsPerNode * this->maxNodesPerChunk;
+        getMemory().sh_end_ptr -= static_cast<size_t>(nChunksTotal - nChunksUsed) * this->coefsPerNode * this->maxNodesPerChunk;
     } else {
         for (int i = nChunksUsed; i < nChunksTotal; i++) delete[](char *) this->coefChunks[i];
     }

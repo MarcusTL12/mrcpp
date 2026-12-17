@@ -62,6 +62,9 @@ namespace function_tree_constructors {
     template <int D>
     void testRealAndImagParts();
 
+    template <int D, typename T>
+    void testCoefChunkSize(int order);
+
     SCENARIO("FunctionTree basic constructor", "[function_tree_constructors]") {
         GIVEN("a 1D real FunctionTree") { testBasicConstructor<1, double>(); }
         GIVEN("a 2D real FunctionTree") { testBasicConstructor<2, double>(); }
@@ -340,6 +343,31 @@ namespace function_tree_constructors {
             REQUIRE(im->getSquareNorm() == Catch::Approx(imagTree.getSquareNorm()));
         }
         finalize(&mra);
+    }
+
+    template <int D, typename T>
+    void testCoefChunkSize(int order) {
+        InterpolatingBasis basis(order);
+        BoundingBox<D> world(0);
+        MultiResolutionAnalysis<D> mra(world, basis);
+
+        FunctionTree<D, T> tree(mra);
+        auto checkAllocator = [](const NodeAllocator<D, T>& alloc) {
+            REQUIRE(alloc.getMaxNodesPerChunk() == 2048);
+            REQUIRE(alloc.getCoefChunkSize() == static_cast<size_t>(alloc.getMaxNodesPerChunk()) * alloc.getNCoefs() * sizeof(T));
+        };
+        checkAllocator(tree.getNodeAllocator());
+        checkAllocator(tree.getGenNodeAllocator());
+    }
+
+    // Coefficient chunk sizes above INT_MAX bytes were truncated. The orders keep the reservations at <= 4.7 GB virtual memory.
+    SCENARIO("3D FunctionTree coefficient chunks at high order", "[function_tree_constructors]") {
+        for (int order : {24, 25, 31, 32}) {
+            GIVEN("a 3D real FunctionTree of order " + std::to_string(order)) { testCoefChunkSize<3, double>(order); }
+        }
+        for (int order : {19, 20, 25}) {
+            GIVEN("a 3D complex FunctionTree of order " + std::to_string(order)) { testCoefChunkSize<3, ComplexDouble>(order); }
+        }
     }
 
 

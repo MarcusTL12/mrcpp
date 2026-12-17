@@ -63,7 +63,7 @@ public:
     int getNChunks() const { return this->nodeChunks.size(); }
     int getNChunksUsed() const { return (this->topStack + this->maxNodesPerChunk - 1) / this->maxNodesPerChunk; }
     int getNodeChunkSize() const { return this->maxNodesPerChunk * this->sizeOfNode; }
-    int getCoefChunkSize() const { return this->maxNodesPerChunk * this->coefsPerNode * sizeof(T); }
+    size_t getCoefChunkSize() const { return static_cast<size_t>(this->maxNodesPerChunk) * this->coefsPerNode * sizeof(T); }
     int getMaxNodesPerChunk() const { return this->maxNodesPerChunk; }
 
     T *getCoef_p(int sIdx);
