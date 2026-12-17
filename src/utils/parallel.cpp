@@ -69,9 +69,6 @@ MPI_Comm comm_bank;
 
 int id_shift; // to ensure that nodes, orbitals and functions do not collide
 
-extern int metadata_block[3]; // can add more metadata in future
-extern int const size_metadata = 3;
-
 void initialize() {
     Eigen::setNbThreads(1);
     mrcpp_set_dynamic(0);

@@ -1245,7 +1245,7 @@ void rotate_cplx(CompFunctionVector &Phi, const ComplexMatrix &U, CompFunctionVe
                 ComplexDouble *dataVec; // will be allocated by bank
                 nodesRotated.get_orbblock(j, dataVec, nodeidVec, ibank);
                 if (nodeidVec.size() > 0) pointerstodelete.push_back(dataVec);
-                int shift = 0;
+                int64_t shift = 0;
                 for (size_t n = 0; n < nodeidVec.size(); n++) {
                     assert(nodeidVec[n] - max_ix >= 0);                // unrotated nodes have been deleted
                     assert(ix2coef.count(nodeidVec[n] - max_ix) == 0); // each nodeid treated once
@@ -1535,7 +1535,7 @@ void rotate(CompFunctionVector &Phi, const ComplexMatrix &U, CompFunctionVector 
                 double *dataVec; // will be allocated by bank
                 nodesRotated.get_orbblock(j, dataVec, nodeidVec, ibank);
                 if (nodeidVec.size() > 0) pointerstodelete.push_back(dataVec);
-                int shift = 0;
+                int64_t shift = 0;
                 for (size_t n = 0; n < nodeidVec.size(); n++) {
                     assert(nodeidVec[n] - max_ix >= 0);                // unrotated nodes have been deleted
                     assert(ix2coef.count(nodeidVec[n] - max_ix) == 0); // each nodeid treated once
@@ -1904,7 +1904,7 @@ CompFunctionVector multiply(CompFunctionVector &Phi, RepresentableFunction<3> &f
                 double *dataVec; // will be allocated by bank
                 nodesMultiplied.get_orbblock(j, dataVec, nodeidVec, ibank);
                 if (nodeidVec.size() > 0) pointerstodelete.push_back(dataVec);
-                int shift = 0;
+                int64_t shift = 0;
                 for (size_t n = 0; n < nodeidVec.size(); n++) {
                     assert(nodeidVec[n] - max_ix >= 0);                // unmultiplied nodes have been deleted
                     assert(ix2coef.count(nodeidVec[n] - max_ix) == 0); // each nodeid treated once

@@ -3,14 +3,27 @@
 
 #include "Bank.h"
 
+#include <algorithm>
+#include <cstdint>
+
 namespace mrcpp {
 
 using namespace Eigen;
 using namespace std;
 
 #ifdef MRCPP_HAS_MPI
-    int metadata_block[3]; // can add more metadata in future
+    int64_t metadata_block[3]; // can add more metadata in future
     int const size_metadata = 3;
+
+    int64_t const bank_piece = 1 << 27; // doubles per message (1 GiB), so the int MPI count cannot overflow
+
+    void send_doubles(const double *data, int64_t size, int dst, int tag, MPI_Comm comm) {
+        for (int64_t off = 0; off < size; off += bank_piece) MPI_Send(data + off, static_cast<int>(std::min(bank_piece, size - off)), MPI_DOUBLE, dst, tag, comm);
+    }
+
+    void recv_doubles(double *data, int64_t size, int src, int tag, MPI_Comm comm) {
+        for (int64_t off = 0; off < size; off += bank_piece) MPI_Recv(data + off, static_cast<int>(std::min(bank_piece, size - off)), MPI_DOUBLE, src, tag, comm, MPI_STATUS_IGNORE);
+    }
 #endif
 
 Bank::~Bank() {
@@ -173,7 +186,7 @@ void Bank::open() {
             if (nodeid2block.count(nodeid)) {
                 Blockdata_struct &block = nodeid2block[nodeid];
                 int dataindex = 0; // internal index of the data in the block
-                int size = 0;
+                int64_t size = 0;
                 if (message == GET_NODEDATA) {
                     int orbid = messages[3];          // which part of the block to fetch
                     dataindex = block.id2data[orbid]; // column of the data in the block
@@ -186,7 +199,7 @@ void Bank::open() {
                     // Prepare the data as one contiguous block
                     if (block.data.size() == 0) std::cout << "Zero size blockdata! " << nodeid << " " << block.N_rows << std::endl;
                     MatrixXd DataBlock(block.N_rows, block.data.size());
-                    size = block.N_rows * block.data.size();
+                    size = static_cast<int64_t>(block.N_rows) * block.data.size();
                     if (printinfo) std::cout << " rewrite into superblock " << block.data.size() << " " << block.N_rows << " nodeid " << nodeid << std::endl;
                     for (int j = 0; j < block.data.size(); j++) {
                         for (int i = 0; i < block.N_rows; i++) { DataBlock(i, j) = block.data[j][i]; }
@@ -196,10 +209,10 @@ void Bank::open() {
                     metadata_block[0] = nodeid;            // nodeid
                     metadata_block[1] = block.data.size(); // number of columns
                     metadata_block[2] = size;              // total size = rows*columns
-                    MPI_Send(metadata_block, size_metadata, MPI_INT, status.MPI_SOURCE, 1, comm_bank);
+                    MPI_Send(metadata_block, size_metadata, MPI_INT64_T, status.MPI_SOURCE, 1, comm_bank);
                     // send info about the id of each column
-                    MPI_Send(block.id.data(), metadata_block[1], MPI_INT, status.MPI_SOURCE, 2, comm_bank);
-                    if (size > 0) MPI_Send(DataBlock.data(), size, MPI_DOUBLE, status.MPI_SOURCE, 3, comm_bank);
+                    MPI_Send(block.id.data(), static_cast<int>(metadata_block[1]), MPI_INT, status.MPI_SOURCE, 2, comm_bank);
+                    send_doubles(DataBlock.data(), size, status.MPI_SOURCE, 3, comm_bank);
                 }
             } else {
                 if (printinfo) std::cout << " block " << nodeid << " does not exist " << std::endl;
@@ -209,7 +222,7 @@ void Bank::open() {
                     if (size == 0) {
                         std::cout << "WARNING: GET_NODEDATA asks for zero size data" << std::endl;
                         metadata_block[2] = size;
-                        MPI_Send(metadata_block, size_metadata, MPI_INT, status.MPI_SOURCE, 3, comm_bank);
+                        MPI_Send(metadata_block, size_metadata, MPI_INT64_T, status.MPI_SOURCE, 3, comm_bank);
                     } else {
                         std::vector<double> zero(size, 0.0); // send zeroes
                         MPI_Ssend(zero.data(), size, MPI_DOUBLE, status.MPI_SOURCE, 3, comm_bank);
@@ -218,7 +231,7 @@ void Bank::open() {
                     metadata_block[0] = nodeid;
                     metadata_block[1] = 0; // number of columns
                     metadata_block[2] = 0; // total size = rows*columns
-                    MPI_Send(metadata_block, size_metadata, MPI_INT, status.MPI_SOURCE, 1, comm_bank);
+                    MPI_Send(metadata_block, size_metadata, MPI_INT64_T, status.MPI_SOURCE, 1, comm_bank);
                 }
             }
         } else if (message == GET_ORBBLOCK) {
@@ -230,14 +243,14 @@ void Bank::open() {
                 if (block.data.size() == 0) std::cout << "Zero size blockdata! C " << orbid << " " << std::endl;
                 // send entire block. First make one contiguous superblock
                 // Prepare the data as one contiguous block
-                int size = 0;
+                int64_t size = 0;
                 for (int j = 0; j < block.data.size(); j++) {
                     int nodeid = block.id[j];
                     int Nrows = nodeid2block[nodeid].N_rows; // note that root nodes have scaling and wavelets, while other nodes have only wavelets -> N_rows is not a constant.
                     size += Nrows;
                 }
                 std::vector<double> coeff(size);
-                int ij = 0;
+                int64_t ij = 0;
                 for (int j = 0; j < block.data.size(); j++) {
                     int nodeid = block.id[j];
                     int Nrows = nodeid2block[nodeid].N_rows;
@@ -247,9 +260,9 @@ void Bank::open() {
                 metadata_block[0] = orbid;
                 metadata_block[1] = block.data.size(); // number of columns
                 metadata_block[2] = size;              // total size = rows*columns
-                MPI_Send(metadata_block, size_metadata, MPI_INT, status.MPI_SOURCE, 1, comm_bank);
-                MPI_Send(block.id.data(), metadata_block[1], MPI_INT, status.MPI_SOURCE, 2, comm_bank);
-                MPI_Send(coeff.data(), size, MPI_DOUBLE, status.MPI_SOURCE, 3, comm_bank);
+                MPI_Send(metadata_block, size_metadata, MPI_INT64_T, status.MPI_SOURCE, 1, comm_bank);
+                MPI_Send(block.id.data(), static_cast<int>(metadata_block[1]), MPI_INT, status.MPI_SOURCE, 2, comm_bank);
+                send_doubles(coeff.data(), size, status.MPI_SOURCE, 3, comm_bank);
             } else {
                 // it is possible and allowed that the block has not been written
                 if (printinfo) std::cout << " block does not exist " << orbid << " " << orbid2block.count(orbid) << std::endl;
@@ -257,7 +270,7 @@ void Bank::open() {
                 metadata_block[0] = orbid;
                 metadata_block[1] = 0; // number of columns
                 metadata_block[2] = 0; // total size = rows*columns
-                MPI_Send(metadata_block, size_metadata, MPI_INT, status.MPI_SOURCE, 1, comm_bank);
+                MPI_Send(metadata_block, size_metadata, MPI_INT64_T, status.MPI_SOURCE, 1, comm_bank);
             }
         }
 
@@ -1007,11 +1020,11 @@ int BankAccount::get_nodeblock(int nodeid, double *data, std::vector<int> &idVec
     messages[2] = nodeid;
 
     MPI_Send(messages, 3, MPI_INT, bankmaster[nodeid % bank_size], 0, comm_bank);
-    MPI_Recv(metadata_block, size_metadata, MPI_INT, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
-    idVec.resize(metadata_block[1]);
-    int size = metadata_block[2];
-    if (size > 0) MPI_Recv(idVec.data(), metadata_block[1], MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
-    if (size > 0) MPI_Recv(data, size, MPI_DOUBLE, bankmaster[nodeid % bank_size], 3, comm_bank, &status);
+    MPI_Recv(metadata_block, size_metadata, MPI_INT64_T, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
+    idVec.resize(static_cast<int>(metadata_block[1]));
+    int64_t size = metadata_block[2];
+    if (size > 0) MPI_Recv(idVec.data(), static_cast<int>(metadata_block[1]), MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
+    recv_doubles(reinterpret_cast<double *>(data), size, bankmaster[nodeid % bank_size], 3, comm_bank);
 #else
     (void)nodeid;
     (void)data;
@@ -1031,11 +1044,11 @@ int BankAccount::get_nodeblock(int nodeid, ComplexDouble *data, std::vector<int>
     messages[2] = nodeid;
 
     MPI_Send(messages, 3, MPI_INT, bankmaster[nodeid % bank_size], 0, comm_bank);
-    MPI_Recv(metadata_block, size_metadata, MPI_INT, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
-    idVec.resize(metadata_block[1]);
-    int size = metadata_block[2];
-    if (size > 0) MPI_Recv(idVec.data(), metadata_block[1], MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
-    if (size > 0) MPI_Recv(data, size, MPI_DOUBLE, bankmaster[nodeid % bank_size], 3, comm_bank, &status);
+    MPI_Recv(metadata_block, size_metadata, MPI_INT64_T, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
+    idVec.resize(static_cast<int>(metadata_block[1]));
+    int64_t size = metadata_block[2];
+    if (size > 0) MPI_Recv(idVec.data(), static_cast<int>(metadata_block[1]), MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
+    recv_doubles(reinterpret_cast<double *>(data), size, bankmaster[nodeid % bank_size], 3, comm_bank);
 #else
     (void)nodeid;
     (void)data;
@@ -1055,12 +1068,12 @@ int BankAccount::get_orbblock(int orbid, double *&data, std::vector<int> &nodeid
     messages[1] = account_id;
     messages[2] = orbid;
     MPI_Send(messages, 3, MPI_INT, bankmaster[nodeid % bank_size], 0, comm_bank);
-    MPI_Recv(metadata_block, size_metadata, MPI_INT, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
-    nodeidVec.resize(metadata_block[1]);
-    int totsize = metadata_block[2];
-    if (totsize > 0) MPI_Recv(nodeidVec.data(), metadata_block[1], MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
+    MPI_Recv(metadata_block, size_metadata, MPI_INT64_T, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
+    nodeidVec.resize(static_cast<int>(metadata_block[1]));
+    int64_t totsize = metadata_block[2];
+    if (totsize > 0) MPI_Recv(nodeidVec.data(), static_cast<int>(metadata_block[1]), MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
     data = new double[totsize];
-    if (totsize > 0) MPI_Recv(data, totsize, MPI_DOUBLE, bankmaster[nodeid % bank_size], 3, comm_bank, &status);
+    recv_doubles(reinterpret_cast<double *>(data), totsize, bankmaster[nodeid % bank_size], 3, comm_bank);
 #else
     (void)orbid;
     (void)data;
@@ -1081,12 +1094,12 @@ int BankAccount::get_orbblock(int orbid, ComplexDouble *&data, std::vector<int> 
     messages[1] = account_id;
     messages[2] = orbid;
     MPI_Send(messages, 3, MPI_INT, bankmaster[nodeid % bank_size], 0, comm_bank);
-    MPI_Recv(metadata_block, size_metadata, MPI_INT, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
-    nodeidVec.resize(metadata_block[1]);
-    int totsize = metadata_block[2];
-    if (totsize > 0) MPI_Recv(nodeidVec.data(), metadata_block[1], MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
+    MPI_Recv(metadata_block, size_metadata, MPI_INT64_T, bankmaster[nodeid % bank_size], 1, comm_bank, &status);
+    nodeidVec.resize(static_cast<int>(metadata_block[1]));
+    int64_t totsize = metadata_block[2];
+    if (totsize > 0) MPI_Recv(nodeidVec.data(), static_cast<int>(metadata_block[1]), MPI_INT, bankmaster[nodeid % bank_size], 2, comm_bank, &status);
     data = new ComplexDouble[totsize / 2];
-    if (totsize > 0) MPI_Recv(data, totsize, MPI_DOUBLE, bankmaster[nodeid % bank_size], 3, comm_bank, &status);
+    recv_doubles(reinterpret_cast<double *>(data), totsize, bankmaster[nodeid % bank_size], 3, comm_bank);
 #else
     (void)orbid;
     (void)data;
