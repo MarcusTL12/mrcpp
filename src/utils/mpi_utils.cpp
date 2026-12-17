@@ -103,7 +103,7 @@ template <int D, typename T> void send_tree(FunctionTree<D, T> &tree, int dst, i
     }
 
     // one element is one node's coefficients, so the count fits in int even when the chunk exceeds INT_MAX bytes
-    MPI_Datatype nodeCoefs;
+    MPI_Datatype nodeCoefs = MPI_DATATYPE_NULL;
     if (coeff) {
         MPI_Type_contiguous(allocator.getNCoefs() * sizeof(T), MPI_BYTE, &nodeCoefs);
         MPI_Type_commit(&nodeCoefs);
@@ -154,7 +154,7 @@ template <int D, typename T> void recv_tree(FunctionTree<D, T> &tree, int src, i
     allocator.init(nChunks, coeff);
 
     // one element is one node's coefficients, so the count fits in int even when the chunk exceeds INT_MAX bytes
-    MPI_Datatype nodeCoefs;
+    MPI_Datatype nodeCoefs = MPI_DATATYPE_NULL;
     if (coeff) {
         MPI_Type_contiguous(allocator.getNCoefs() * sizeof(T), MPI_BYTE, &nodeCoefs);
         MPI_Type_commit(&nodeCoefs);
