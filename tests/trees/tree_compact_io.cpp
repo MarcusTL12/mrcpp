@@ -123,13 +123,13 @@ template <int D, typename T> void compareTrees(const FunctionTree<D, T> &a, cons
     for (int i = 0; i < a.getNEndNodes(); i++) REQUIRE(a.getEndMWNode(i).getNodeIndex() == b.getEndMWNode(i).getNodeIndex());
 }
 
-/* Bytes of the file (header, node records, end node table), from the format description */
-template <int D, typename T> long compactFileBytes(int k, int nNodes, int nEndNodes) {
+/* Bytes of the file (header and node records), from the format description */
+template <int D, typename T> long compactFileBytes(int k, int nNodes) {
     const long header = 8 + 4 * (9 + 2 * D) + 8 * D + 4 + 8 + 4;
     long nCoefs = 1 << D;
     for (int d = 0; d < D; d++) nCoefs *= (k + 1);
     const long record = 4 * (1 + D) + 1 + 8 * (1 + (1 << D) + 2) + nCoefs * sizeof(T);
-    return header + nNodes * record + 4 + 4L * nEndNodes;
+    return header + nNodes * record;
 }
 
 long fileSize(const std::string &name) {
@@ -142,7 +142,7 @@ template <int D> void testRoundTrip(bool legendre, int k, double prec, const std
     FunctionTree<D> src(mra);
     project<D>(prec, src, func);
     src.saveCompact(name);
-    REQUIRE(fileSize(name) == compactFileBytes<D, double>(k, src.getNNodes(), src.getNEndNodes()));
+    REQUIRE(fileSize(name) == compactFileBytes<D, double>(k, src.getNNodes()));
     FunctionTree<D> dst(mra);
     dst.loadCompact(name);
     compareTrees<D, double>(src, dst);
@@ -241,7 +241,7 @@ TEST_CASE("Compact tree load replaces the content", "[tree_compact_io]") {
     std::remove(nameB.c_str());
 }
 
-TEST_CASE("Compact tree keeps the end node order", "[tree_compact_io]") {
+TEST_CASE("Compact tree load gives a Hilbert-ordered end node table", "[tree_compact_io]") {
     // Trees from rotate or MPI transfer have end node tables that are not in Hilbert order
     const std::string name = "compact_order.cmp";
     auto mra = makeMRA<3>(true, 7);
@@ -252,12 +252,8 @@ TEST_CASE("Compact tree keeps the end node order", "[tree_compact_io]") {
     src.saveCompact(name);
     FunctionTree<3> dst(mra);
     dst.loadCompact(name);
+    src.resetEndNodeTable(); // Hilbert order
     compareTrees<3, double>(src, dst);
-    src.rescale(0.7); // sums the end node norms in table order
-    dst.rescale(0.7);
-    const double na = src.getSquareNorm();
-    const double nb = dst.getSquareNorm();
-    REQUIRE(sameBits(&na, &nb, 1));
     std::remove(name.c_str());
 }
 

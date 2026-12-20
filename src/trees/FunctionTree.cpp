@@ -28,7 +28,6 @@
 #include <cstring>
 #include <fstream>
 #include <type_traits>
-#include <unordered_map>
 #include <vector>
 
 #include "FunctionNode.h"
@@ -481,27 +480,25 @@ template <int D, typename T> std::vector<std::pair<const char *, int>> compactHe
  *
  * @param[in] file: File name, used verbatim (no extension is added)
  *
- * @details Stores a header (MRA, tree norm, conjugation flag), one fixed-size
- * record per node, in preorder depth first order, roots in root box order, and
- * the order of the end node table. A record holds the node index, status flags,
- * the raw norm members and all coefficients. Generated nodes are not written (an
- * end node that has generated children is stored as a leaf), and the tree is not
- * modified. The file is meant to be read back by loadCompact() in the same build
- * on the same machine: it holds raw doubles in native endianness. It is not a
- * portable format.
+ * @details Stores a header (MRA, tree norm, conjugation flag) and one fixed-size
+ * record per node, in preorder depth first order, roots in root box order. A record
+ * holds the node index, status flags, the raw norm members and all coefficients.
+ * Generated nodes are not written (an end node that has generated children is
+ * stored as a leaf), and the tree is not modified. The end node table is not
+ * stored: loadCompact() rebuilds it in Hilbert order. The file is meant to be read
+ * back by loadCompact() in the same build on the same machine: it holds raw
+ * doubles in native endianness. It is not a portable format.
  */
 template <int D, typename T> void FunctionTree<D, T>::saveCompact(const std::string &file) const {
     const int nCoefs = this->getNodeAllocator().getNCoefs();
 
     // Collect the nodes in preorder
     std::vector<const MWNode<D, T> *> nodes;
-    std::unordered_map<const MWNode<D, T> *, int> record;
     std::vector<const MWNode<D, T> *> stack;
     for (int i = this->getNRootNodes() - 1; i >= 0; i--) stack.push_back(&this->getRootMWNode(i));
     while (not stack.empty()) {
         const MWNode<D, T> *node = stack.back();
         stack.pop_back();
-        record[node] = nodes.size();
         nodes.push_back(node);
         if (node->isEndNode() or not node->isBranchNode()) continue;
         for (int c = (1 << D) - 1; c >= 0; c--) stack.push_back(node->children[c]);
@@ -535,15 +532,6 @@ template <int D, typename T> void FunctionTree<D, T>::saveCompact(const std::str
         f.write(reinterpret_cast<const char *>(node->coefs), static_cast<std::streamsize>(nCoefs) * sizeof(T));
         if (not f.good()) MSG_ABORT("Compact tree file " << file << ": write failed");
     }
-
-    // The end node table order decides the summation order of e.g. norms, so it is kept
-    const int nEnd = this->getNEndNodes();
-    writeCompactField(f, nEnd, file);
-    for (int i = 0; i < nEnd; i++) {
-        auto it = record.find(this->endNodeTable[i]);
-        if (it == record.end()) MSG_ABORT("Compact tree file " << file << ": end node not in the tree");
-        writeCompactField(f, it->second, file);
-    }
     f.close();
     if (not f.good()) MSG_ABORT("Compact tree file " << file << ": write failed on close");
 }
@@ -554,7 +542,9 @@ template <int D, typename T> void FunctionTree<D, T>::saveCompact(const std::str
  *
  * @note The tree must have the same MRA as the saved one, and must not live in MPI
  * shared memory. All existing nodes (also generated ones) are discarded; memory
- * chunks are kept. The file must come from the same build on the same machine (raw
+ * chunks are kept. The end node table is rebuilt in Hilbert order, which may differ
+ * from the saved tree's order (e.g. after rotate): sums over end nodes, such as
+ * norms after rescale, can then differ in the last bits. The file must come from the same build on the same machine (raw
  * doubles, native endianness). Any mismatch, truncation or trailing data aborts.
  */
 template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::string &file) {
@@ -585,7 +575,7 @@ template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::str
 
     const int nCoefs = this->getNodeAllocator().getNCoefs();
     this->clear();
-    std::vector<MWNode<D, T> *> nodes;
+    int nRead = 0;
     std::vector<MWNode<D, T> *> stack;
     for (int i = this->getNRootNodes() - 1; i >= 0; i--) stack.push_back(&this->getRootMWNode(i));
     while (not stack.empty()) {
@@ -600,7 +590,7 @@ template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::str
             readCompactField(f, l, file);
             sameIndex = sameIndex and (l == node->getNodeIndex().getTranslation(d));
         }
-        if (not sameIndex) MSG_ABORT("Compact tree file " << file << ": node " << nodes.size() << " has a different node index than the tree walk");
+        if (not sameIndex) MSG_ABORT("Compact tree file " << file << ": node " << nRead << " has a different node index than the tree walk");
         unsigned char status = 0;
         readCompactField(f, status, file);
         if (node->coefs == nullptr or node->n_coefs != nCoefs) MSG_ABORT("Compact tree file " << file << ": target node without coefficient memory");
@@ -616,20 +606,11 @@ template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::str
         readCompactField(f, node->maxWSquareNorm, file);
         f.read(reinterpret_cast<char *>(node->coefs), static_cast<std::streamsize>(nCoefs) * sizeof(T));
         if (not f.good()) MSG_ABORT("Compact tree file " << file << ": truncated");
-        nodes.push_back(node);
+        nRead++;
     }
-    if (static_cast<int>(nodes.size()) != nNodesFile) MSG_ABORT("Compact tree file " << file << ": " << nodes.size() << " nodes read, header says " << nNodesFile);
-
-    int nEnd = 0;
-    readCompactField(f, nEnd, file);
-    this->clearEndNodeTable();
-    for (int i = 0; i < nEnd; i++) {
-        int n = -1;
-        readCompactField(f, n, file);
-        if (n < 0 or n >= nNodesFile or not nodes[n]->isEndNode()) MSG_ABORT("Compact tree file " << file << ": invalid end node " << n);
-        this->endNodeTable.push_back(nodes[n]);
-    }
-    if (f.peek() != std::ifstream::traits_type::eof()) MSG_ABORT("Compact tree file " << file << ": unexpected data after the end node table");
+    if (nRead != nNodesFile) MSG_ABORT("Compact tree file " << file << ": " << nRead << " nodes read, header says " << nNodesFile);
+    if (f.peek() != std::ifstream::traits_type::eof()) MSG_ABORT("Compact tree file " << file << ": unexpected data after the last node");
+    this->resetEndNodeTable();
     this->squareNorm = sqNorm;
     this->setConjugate(conjFlag != 0);
 }
