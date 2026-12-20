@@ -123,6 +123,8 @@ public:
     void saveTreeTXT(const std::string &file);
     void loadTree(const std::string &file);
     void loadTreeTXT(const std::string &file);
+    void saveCompact(const std::string &file) const;
+    void loadCompact(const std::string &file);
 
     // In place operations
     void square();

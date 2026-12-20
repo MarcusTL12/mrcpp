@@ -48,6 +48,8 @@ public:
     NodeAllocator<D, T> &operator=(const NodeAllocator<D, T> &tree) = delete;
     ~NodeAllocator();
 
+    bool isShared() const { return (this->shmem_p != nullptr); }
+
     int alloc(int nNodes, bool coefs = true);
     void dealloc(int sIdx);
     void deallocAllCoeff();
@@ -90,7 +92,6 @@ protected:
     MWTree<D, T> *tree_p{nullptr};     // pointer to external object
     SharedMemory<T> *shmem_p{nullptr}; // pointer to external object
 
-    bool isShared() const { return (this->shmem_p != nullptr); }
     MWTree<D, T> &getTree() { return *this->tree_p; }
     SharedMemory<T> &getMemory() { return *this->shmem_p; }
 
