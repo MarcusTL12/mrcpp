@@ -28,6 +28,7 @@
 #include <cstring>
 #include <fstream>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include "FunctionNode.h"
@@ -456,30 +457,51 @@ template <typename X> void checkCompactField(const std::string &file, const char
 const char compactMagic[9] = "MRCPPCMP";
 const int compactVersion = 1;
 
+/** Integer header fields, written by saveCompact and checked by loadCompact */
+template <int D, typename T> std::vector<std::pair<const char *, int>> compactHeader(const FunctionTree<D, T> &tree) {
+    const auto &mra = tree.getMRA();
+    const auto &box = mra.getWorldBox();
+    std::vector<std::pair<const char *, int>> fields = {{"version", compactVersion},
+                                                        {"dimension", D},
+                                                        {"type tag", std::is_same<T, ComplexDouble>::value ? 1 : 0},
+                                                        {"order", mra.getOrder()},
+                                                        {"scaling type", mra.getScalingBasis().getScalingType()},
+                                                        {"max depth", mra.getMaxDepth()},
+                                                        {"periodic", box.isPeriodic() ? 1 : 0},
+                                                        {"root scale", box.getScale()},
+                                                        {"coefficients per node", tree.getNodeAllocator().getNCoefs()}};
+    for (int d = 0; d < D; d++) fields.push_back({"corner translation", box.getCornerIndex().getTranslation(d)});
+    for (int d = 0; d < D; d++) fields.push_back({"number of root boxes", box.size(d)});
+    return fields;
+}
+
 } // namespace
 
 /** @brief Write the tree to a compact scratch file
  *
  * @param[in] file: File name, used verbatim (no extension is added)
  *
- * @details Stores a header (MRA, tree norm, conjugation flag) and one fixed-size
- * record per node, in preorder depth first order, roots in root box order. A record
- * holds the node index, status flags, the raw norm members and all coefficients.
- * Generated nodes are not written (an end node that has generated children is
- * stored as a leaf), and the tree is not modified. The file is meant to be
- * read back by loadCompact() in the same build on the same machine: it holds raw
- * doubles in native endianness. It is not a portable format.
+ * @details Stores a header (MRA, tree norm, conjugation flag), one fixed-size
+ * record per node, in preorder depth first order, roots in root box order, and
+ * the order of the end node table. A record holds the node index, status flags,
+ * the raw norm members and all coefficients. Generated nodes are not written (an
+ * end node that has generated children is stored as a leaf), and the tree is not
+ * modified. The file is meant to be read back by loadCompact() in the same build
+ * on the same machine: it holds raw doubles in native endianness. It is not a
+ * portable format.
  */
 template <int D, typename T> void FunctionTree<D, T>::saveCompact(const std::string &file) const {
     const int nCoefs = this->getNodeAllocator().getNCoefs();
 
     // Collect the nodes in preorder
     std::vector<const MWNode<D, T> *> nodes;
+    std::unordered_map<const MWNode<D, T> *, int> record;
     std::vector<const MWNode<D, T> *> stack;
     for (int i = this->getNRootNodes() - 1; i >= 0; i--) stack.push_back(&this->getRootMWNode(i));
     while (not stack.empty()) {
         const MWNode<D, T> *node = stack.back();
         stack.pop_back();
+        record[node] = nodes.size();
         nodes.push_back(node);
         if (node->isEndNode() or not node->isBranchNode()) continue;
         for (int c = (1 << D) - 1; c >= 0; c--) stack.push_back(node->children[c]);
@@ -488,21 +510,11 @@ template <int D, typename T> void FunctionTree<D, T>::saveCompact(const std::str
     std::ofstream f(file, std::ios::out | std::ios::binary | std::ios::trunc);
     if (not f.is_open()) MSG_ABORT("Unable to open compact tree file " << file);
 
-    const auto &box = this->getMRA().getWorldBox();
-    const int tag = std::is_same<T, ComplexDouble>::value ? 1 : 0;
+    f.write(compactMagic, 8);
+    for (const auto &field : compactHeader(*this)) writeCompactField(f, field.second, file);
+    for (int d = 0; d < D; d++) writeCompactField(f, this->getMRA().getWorldBox().getScalingFactor(d), file);
     const int nNodes = static_cast<int>(nodes.size());
     const int conjFlag = this->conj ? 1 : 0;
-    f.write(compactMagic, 8);
-    writeCompactField(f, compactVersion, file);
-    writeCompactField(f, D, file);
-    writeCompactField(f, tag, file);
-    writeCompactField(f, this->getMRA().getOrder(), file);
-    writeCompactField(f, this->getMRA().getScalingBasis().getScalingType(), file);
-    writeCompactField(f, box.getScale(), file);
-    for (int d = 0; d < D; d++) writeCompactField(f, box.getCornerIndex().getTranslation(d), file);
-    for (int d = 0; d < D; d++) writeCompactField(f, box.size(d), file);
-    for (int d = 0; d < D; d++) writeCompactField(f, box.getScalingFactor(d), file);
-    writeCompactField(f, nCoefs, file);
     writeCompactField(f, nNodes, file);
     writeCompactField(f, this->squareNorm, file);
     writeCompactField(f, conjFlag, file);
@@ -523,6 +535,15 @@ template <int D, typename T> void FunctionTree<D, T>::saveCompact(const std::str
         f.write(reinterpret_cast<const char *>(node->coefs), static_cast<std::streamsize>(nCoefs) * sizeof(T));
         if (not f.good()) MSG_ABORT("Compact tree file " << file << ": write failed");
     }
+
+    // The end node table order decides the summation order of e.g. norms, so it is kept
+    const int nEnd = this->getNEndNodes();
+    writeCompactField(f, nEnd, file);
+    for (int i = 0; i < nEnd; i++) {
+        auto it = record.find(this->endNodeTable[i]);
+        if (it == record.end()) MSG_ABORT("Compact tree file " << file << ": end node not in the tree");
+        writeCompactField(f, it->second, file);
+    }
     f.close();
     if (not f.good()) MSG_ABORT("Compact tree file " << file << ": write failed on close");
 }
@@ -532,51 +553,29 @@ template <int D, typename T> void FunctionTree<D, T>::saveCompact(const std::str
  * @param[in] file: File name, used verbatim (no extension is added)
  *
  * @note The tree must have the same MRA as the saved one, and must not live in MPI
- * shared memory. All existing nodes (also generated ones) are discarded. The file
- * must come from the same build on the same machine (raw doubles, native endianness).
- * Any mismatch, truncation or trailing data aborts.
+ * shared memory. All existing nodes (also generated ones) are discarded; memory
+ * chunks are kept. The file must come from the same build on the same machine (raw
+ * doubles, native endianness). Any mismatch, truncation or trailing data aborts.
  */
 template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::string &file) {
     if (this->getNodeAllocator().isShared()) MSG_ABORT("Compact tree file " << file << ": cannot load into a tree in MPI shared memory");
     std::ifstream f(file, std::ios::in | std::ios::binary);
     if (not f.is_open()) MSG_ABORT("Unable to open compact tree file " << file);
 
-    const int nCoefs = this->getNodeAllocator().getNCoefs();
-    const auto &box = this->getMRA().getWorldBox();
-
     char magic[9] = {0};
     f.read(magic, 8);
     if (not f.good()) MSG_ABORT("Compact tree file " << file << ": truncated");
     checkCompactField<std::string>(file, "magic", magic, compactMagic);
-    int ival = 0;
-    readCompactField(f, ival, file);
-    checkCompactField(file, "version", ival, compactVersion);
-    readCompactField(f, ival, file);
-    checkCompactField(file, "dimension", ival, D);
-    readCompactField(f, ival, file);
-    checkCompactField(file, "type tag", ival, std::is_same<T, ComplexDouble>::value ? 1 : 0);
-    readCompactField(f, ival, file);
-    checkCompactField(file, "order", ival, this->getMRA().getOrder());
-    readCompactField(f, ival, file);
-    checkCompactField(file, "scaling type", ival, this->getMRA().getScalingBasis().getScalingType());
-    readCompactField(f, ival, file);
-    checkCompactField(file, "root scale", ival, box.getScale());
-    for (int d = 0; d < D; d++) {
-        readCompactField(f, ival, file);
-        checkCompactField(file, "corner translation", ival, box.getCornerIndex().getTranslation(d));
-    }
-    for (int d = 0; d < D; d++) {
-        readCompactField(f, ival, file);
-        checkCompactField(file, "number of root boxes", ival, box.size(d));
+    for (const auto &field : compactHeader(*this)) {
+        int found = 0;
+        readCompactField(f, found, file);
+        checkCompactField(file, field.first, found, field.second);
     }
     for (int d = 0; d < D; d++) {
         double sf = 0.0;
         readCompactField(f, sf, file);
-        const double ref = box.getScalingFactor(d);
-        if (std::memcmp(&sf, &ref, sizeof(double)) != 0) MSG_ABORT("Compact tree file " << file << ": scaling factor " << sf << ", expected " << ref);
+        checkCompactField(file, "scaling factor", sf, this->getMRA().getWorldBox().getScalingFactor(d));
     }
-    readCompactField(f, ival, file);
-    checkCompactField(file, "coefficients per node", ival, nCoefs);
     int nNodesFile = 0;
     double sqNorm = 0.0;
     int conjFlag = 0;
@@ -584,8 +583,9 @@ template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::str
     readCompactField(f, sqNorm, file);
     readCompactField(f, conjFlag, file);
 
+    const int nCoefs = this->getNodeAllocator().getNCoefs();
     this->clear();
-    int nRead = 0;
+    std::vector<MWNode<D, T> *> nodes;
     std::vector<MWNode<D, T> *> stack;
     for (int i = this->getNRootNodes() - 1; i >= 0; i--) stack.push_back(&this->getRootMWNode(i));
     while (not stack.empty()) {
@@ -600,7 +600,7 @@ template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::str
             readCompactField(f, l, file);
             sameIndex = sameIndex and (l == node->getNodeIndex().getTranslation(d));
         }
-        if (not sameIndex) MSG_ABORT("Compact tree file " << file << ": node " << nRead << " has a different node index than the tree walk");
+        if (not sameIndex) MSG_ABORT("Compact tree file " << file << ": node " << nodes.size() << " has a different node index than the tree walk");
         unsigned char status = 0;
         readCompactField(f, status, file);
         if (node->coefs == nullptr or node->n_coefs != nCoefs) MSG_ABORT("Compact tree file " << file << ": target node without coefficient memory");
@@ -616,13 +616,20 @@ template <int D, typename T> void FunctionTree<D, T>::loadCompact(const std::str
         readCompactField(f, node->maxWSquareNorm, file);
         f.read(reinterpret_cast<char *>(node->coefs), static_cast<std::streamsize>(nCoefs) * sizeof(T));
         if (not f.good()) MSG_ABORT("Compact tree file " << file << ": truncated");
-        nRead++;
+        nodes.push_back(node);
     }
+    if (static_cast<int>(nodes.size()) != nNodesFile) MSG_ABORT("Compact tree file " << file << ": " << nodes.size() << " nodes read, header says " << nNodesFile);
 
-    if (f.peek() != std::ifstream::traits_type::eof()) MSG_ABORT("Compact tree file " << file << ": unexpected data after the last node");
-    if (nRead != nNodesFile) MSG_ABORT("Compact tree file " << file << ": " << nRead << " nodes read, header says " << nNodesFile);
-    if (nRead != this->getNNodes()) MSG_ABORT("Compact tree file " << file << ": " << nRead << " nodes read, tree has " << this->getNNodes());
-    this->resetEndNodeTable();
+    int nEnd = 0;
+    readCompactField(f, nEnd, file);
+    this->clearEndNodeTable();
+    for (int i = 0; i < nEnd; i++) {
+        int n = -1;
+        readCompactField(f, n, file);
+        if (n < 0 or n >= nNodesFile or not nodes[n]->isEndNode()) MSG_ABORT("Compact tree file " << file << ": invalid end node " << n);
+        this->endNodeTable.push_back(nodes[n]);
+    }
+    if (f.peek() != std::ifstream::traits_type::eof()) MSG_ABORT("Compact tree file " << file << ": unexpected data after the end node table");
     this->squareNorm = sqNorm;
     this->setConjugate(conjFlag != 0);
 }

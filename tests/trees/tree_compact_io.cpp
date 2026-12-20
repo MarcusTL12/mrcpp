@@ -23,10 +23,10 @@
  * <https://mrcpp.readthedocs.io/>
  */
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <vector>
 
@@ -120,16 +120,16 @@ template <int D, typename T> void compareTrees(const FunctionTree<D, T> &a, cons
         for (int c = (1 << D) - 1; c >= 0; c--) stack.push_back({&pair.first->getMWChild(c), &pair.second->getMWChild(c)});
     }
     REQUIRE(count == a.getNNodes());
+    for (int i = 0; i < a.getNEndNodes(); i++) REQUIRE(a.getEndMWNode(i).getNodeIndex() == b.getEndMWNode(i).getNodeIndex());
 }
 
-/* Bytes of the file header and of one node record, from the format description */
-template <int D, typename T> long headerBytes() {
-    return 8 + 4 * (6 + 2 * D + 2 + 1) + 8 * D + 8;
-}
-template <int D, typename T> long recordBytes(int k) {
+/* Bytes of the file (header, node records, end node table), from the format description */
+template <int D, typename T> long compactFileBytes(int k, int nNodes, int nEndNodes) {
+    const long header = 8 + 4 * (9 + 2 * D) + 8 * D + 4 + 8 + 4;
     long nCoefs = 1 << D;
     for (int d = 0; d < D; d++) nCoefs *= (k + 1);
-    return 4 * (1 + D) + 1 + 8 * (1 + (1 << D) + 2) + nCoefs * sizeof(T);
+    const long record = 4 * (1 + D) + 1 + 8 * (1 + (1 << D) + 2) + nCoefs * sizeof(T);
+    return header + nNodes * record + 4 + 4L * nEndNodes;
 }
 
 long fileSize(const std::string &name) {
@@ -142,6 +142,7 @@ template <int D> void testRoundTrip(bool legendre, int k, double prec, const std
     FunctionTree<D> src(mra);
     project<D>(prec, src, func);
     src.saveCompact(name);
+    REQUIRE(fileSize(name) == compactFileBytes<D, double>(k, src.getNNodes(), src.getNEndNodes()));
     FunctionTree<D> dst(mra);
     dst.loadCompact(name);
     compareTrees<D, double>(src, dst);
@@ -232,41 +233,32 @@ TEST_CASE("Compact tree load replaces the content", "[tree_compact_io]") {
     FunctionTree<3> target(mra);
     target.loadCompact(nameA);
     compareTrees<3, double>(big, target);
+    target.getNode(target.getEndMWNode(0).getNodeIndex().child(0), false); // generated nodes are discarded too
+    REQUIRE(target.getNGenNodes() > 0);
     target.loadCompact(nameB);
     compareTrees<3, double>(small, target);
     std::remove(nameA.c_str());
     std::remove(nameB.c_str());
 }
 
-template <int D> void testFileSize(int k) {
-    const std::string nameA = "compact_size_a.cmp";
-    const std::string nameB = "compact_size_b.cmp";
-    auto mra = makeMRA<D>(false, k);
-    auto func = makeGauss<D>(50.0, 0.3);
-    FunctionTree<D> a(mra);
-    FunctionTree<D> b(mra);
-    project<D>((D == 1) ? 1.0e-8 : 1.0e-4, a, func);
-    project<D>((D == 1) ? 1.0e-3 : 1.0e-2, b, func);
-    REQUIRE(a.getNNodes() != b.getNNodes());
-    a.saveCompact(nameA);
-    b.saveCompact(nameB);
-    const long rec = recordBytes<D, double>(k);
-    const long sizeA = fileSize(nameA);
-    const long sizeB = fileSize(nameB);
-    REQUIRE(sizeA == headerBytes<D, double>() + a.getNNodes() * rec);
-    REQUIRE(sizeB == headerBytes<D, double>() + b.getNNodes() * rec);
-    REQUIRE(sizeA - sizeB == static_cast<long>(a.getNNodes() - b.getNNodes()) * rec);
-    std::remove(nameA.c_str());
-    std::remove(nameB.c_str());
-}
-
-TEST_CASE("Compact tree file size is linear in the node count", "[tree_compact_io]") {
-    SECTION("1D") {
-        testFileSize<1>(5);
-    }
-    SECTION("3D") {
-        testFileSize<3>(5);
-    }
+TEST_CASE("Compact tree keeps the end node order", "[tree_compact_io]") {
+    // Trees from rotate or MPI transfer have end node tables that are not in Hilbert order
+    const std::string name = "compact_order.cmp";
+    auto mra = makeMRA<3>(true, 7);
+    auto func = makeGauss<3>(50.0, 0.3);
+    FunctionTree<3> src(mra);
+    project<3>(1.0e-5, src, func);
+    std::reverse(src.getEndNodeTable()->begin(), src.getEndNodeTable()->end());
+    src.saveCompact(name);
+    FunctionTree<3> dst(mra);
+    dst.loadCompact(name);
+    compareTrees<3, double>(src, dst);
+    src.rescale(0.7); // sums the end node norms in table order
+    dst.rescale(0.7);
+    const double na = src.getSquareNorm();
+    const double nb = dst.getSquareNorm();
+    REQUIRE(sameBits(&na, &nb, 1));
+    std::remove(name.c_str());
 }
 
 TEST_CASE("Compact tree round trip, complex", "[tree_compact_io]") {
@@ -276,6 +268,7 @@ TEST_CASE("Compact tree round trip, complex", "[tree_compact_io]") {
     auto f = [&func](const Coord<3> &r) { return ComplexDouble(func.evalf(r), 0.5 * func.evalf(r) * r[0]); };
     FunctionTree<3, ComplexDouble> src(mra);
     project<3, ComplexDouble>(1.0e-4, src, std::function<ComplexDouble(const Coord<3> &)>(f));
+    src.setConjugate(true);
     src.saveCompact(name);
     FunctionTree<3, ComplexDouble> dst(mra);
     dst.loadCompact(name);
