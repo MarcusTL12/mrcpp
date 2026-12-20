@@ -27,7 +27,7 @@
 
 #include <string>
 
-#include "trees/FunctionTree.h"
+#include "MRCPP/mrcpp_declarations.h"
 
 namespace mrcpp {
 
@@ -39,8 +39,10 @@ namespace mrcpp {
  *  the program. After MSG_ABORT or abort() it stays behind.
  *
  *  Everything is owner-local: no MPI calls, a file is written and read by the process that made it.
- *  One tree must not be stored or loaded from two threads at once. The counters are per process
- *  (a reduction over ranks is up to the caller).
+ *  new_file(), store_tree(), load_tree() and remove_file() may be called from several threads for
+ *  different trees; set_paths(), finalize() and counters() only outside parallel regions. A file
+ *  counts as live from new_file() until remove_file(). The counters are per process (a reduction
+ *  over ranks is up to the caller).
  */
 namespace scratch {
 

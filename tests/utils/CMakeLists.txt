@@ -8,17 +8,13 @@ if(NOT ENABLE_MPI)
   add_Catch_test(NAME comp_function LABELS "comp_function;short")
 
   # The scratch tests check that the per-run directories are gone (see tests/expect_cleanup.cmake)
-  foreach(_case scratch scratch_exit)
-    if(_case STREQUAL "scratch")
-      set(_tag "[scratch]")
-    else()
-      set(_tag "[.scratch_exit]")
-    endif()
-    add_test(NAME ${_case}
-      COMMAND ${CMAKE_COMMAND} -DPARENTS=scratch_test_shared,scratch_test_local
-              -P ${PROJECT_SOURCE_DIR}/tests/expect_cleanup.cmake --
-              ${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_BINDIR}/mrcpp-tests "${_tag}"
-      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(${_case} PROPERTIES LABELS "scratch;short" RESOURCE_LOCK scratch_test_dirs)
-  endforeach()
+  add_test(NAME scratch
+    COMMAND ${CMAKE_COMMAND} -DPARENTS=scratch_test_shared,scratch_test_local -P ${PROJECT_SOURCE_DIR}/tests/expect_cleanup.cmake --
+            ${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_BINDIR}/mrcpp-tests "[scratch]"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  add_test(NAME scratch_exit
+    COMMAND ${CMAKE_COMMAND} -DPARENTS=scratch_test_shared,scratch_test_local -P ${PROJECT_SOURCE_DIR}/tests/expect_cleanup.cmake --
+            ${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_BINDIR}/mrcpp-tests "[.scratch_exit]"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+  set_tests_properties(scratch scratch_exit PROPERTIES LABELS "scratch;short" RESOURCE_LOCK scratch_test_dirs)
 endif()

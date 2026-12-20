@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <string>
 #include <unistd.h>
+#include <vector>
 
 #include "catch2/catch_all.hpp"
 
@@ -125,7 +126,45 @@ TEST_CASE("Scratch context", "[scratch]") {
     scratch::finalize();
     scratch::finalize();
     REQUIRE(not fs::exists(runDir(localParent)));
-    scratch::set_paths(sharedParent, localParent);
+}
+
+TEST_CASE("Scratch context, one directory", "[scratch]") {
+    using namespace scratch_test;
+    auto mra = makeMRA();
+    FunctionTree<3> a(mra);
+    projectGauss(a, 0.3);
+    fs::create_directories(localParent); // the wrapper requires both parents
+
+    SECTION("local path empty means the shared path") {
+        scratch::set_paths(sharedParent);
+        const std::string fileLocal = scratch::store_tree(a, true);
+        const std::string fileShared = scratch::store_tree(a, false);
+        REQUIRE(fs::path(fileLocal).parent_path() == fs::path(runDir(sharedParent)));
+        REQUIRE(fs::path(fileShared).parent_path() == fs::path(runDir(sharedParent)));
+        REQUIRE(fs::exists(fileLocal));
+        REQUIRE(fs::exists(fileShared));
+    }
+    SECTION("the same directory spelled two ways") {
+        scratch::set_paths(sharedParent + "/", "./" + sharedParent);
+        const std::string fileShared = scratch::store_tree(a, false);
+        const std::string fileLocal = scratch::store_tree(a, true); // must not remove the shared run directory
+        REQUIRE(fs::exists(fileShared));
+        REQUIRE(fs::exists(fileLocal));
+    }
+    SECTION("first stores from several threads") {
+        scratch::set_paths(sharedParent, localParent);
+        const long live = scratch::counters().liveFiles;
+        const int n = 8;
+        std::vector<std::string> files(n);
+#pragma omp parallel for num_threads(4)
+        for (int i = 0; i < n; i++) files[i] = scratch::store_tree(a, i % 2 == 0);
+        for (const auto &f : files) REQUIRE(fs::exists(f));
+        REQUIRE(scratch::counters().liveFiles == live + n);
+        for (const auto &f : files) scratch::remove_file(f);
+    }
+    scratch::finalize();
+    REQUIRE(scratch::counters().liveFiles == 0);
+    REQUIRE(not fs::exists(runDir(sharedParent)));
 }
 
 TEST_CASE("Scratch cleanup at exit", "[.scratch_exit]") {

@@ -23,7 +23,6 @@
  * <https://mrcpp.readthedocs.io/>
  */
 
-#include <atomic>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -31,6 +30,8 @@
 #include <unistd.h>
 
 #include "scratch.h"
+
+#include "trees/FunctionTree.h"
 
 #include "Printer.h"
 #include "Timer.h"
@@ -50,7 +51,7 @@ struct State {
     fs::path sharedDir; ///< per-run directory below sharedPath, empty until created
     fs::path localDir;  ///< per-run directory below localPath, empty until created
     Counters counters;
-    std::atomic<long> nFiles{0};
+    long nFiles{0};
 
     ~State() { this->removeDirs(); }
 
@@ -58,7 +59,7 @@ struct State {
     void removeDirs() noexcept {
         std::error_code ec;
         if (not this->sharedDir.empty()) fs::remove_all(this->sharedDir, ec);
-        if (not this->localDir.empty() and this->localDir != this->sharedDir) fs::remove_all(this->localDir, ec);
+        if (not this->localDir.empty()) fs::remove_all(this->localDir, ec);
         this->sharedDir.clear();
         this->localDir.clear();
         this->counters.liveFiles = 0;
@@ -74,6 +75,14 @@ std::string runDirName() {
     return "mrcpp_" + std::string(host) + "_" + std::to_string(getpid()) + "_r" + std::to_string(mpi::world_rank);
 }
 
+/* Absolute path with symlinks resolved and no trailing separator, so one directory has one spelling */
+fs::path normalPath(const std::string &path) {
+    fs::path p = fs::weakly_canonical(fs::absolute(path));
+    if (not p.has_filename()) p = p.parent_path();
+    return p;
+}
+
+/* Called inside critical(scratch) only */
 fs::path &runDir(bool local) {
     if (not state.pathsSet) MSG_ABORT("Scratch paths are not set, call scratch::set_paths first");
     const bool useLocal = local and state.localPath != state.sharedPath;
@@ -92,6 +101,13 @@ fs::path &runDir(bool local) {
     return dir;
 }
 
+long fileBytes(const std::string &file) {
+    std::error_code ec;
+    const auto bytes = fs::file_size(file, ec);
+    if (ec) MSG_ABORT("Cannot read the size of scratch file " << file << ": " << ec.message());
+    return static_cast<long>(bytes);
+}
+
 } // namespace
 
 /** @brief Set the scratch directories of this process
@@ -104,8 +120,8 @@ fs::path &runDir(bool local) {
 void set_paths(const std::string &shared, const std::string &local) {
     if (state.counters.liveFiles > 0) MSG_ABORT("Cannot change scratch paths while " << state.counters.liveFiles << " scratch files are live");
     state.removeDirs();
-    state.sharedPath = fs::absolute(shared);
-    state.localPath = local.empty() ? state.sharedPath : fs::absolute(local);
+    state.sharedPath = normalPath(shared);
+    state.localPath = local.empty() ? state.sharedPath : normalPath(local);
     state.pathsSet = true;
 }
 
@@ -114,9 +130,15 @@ void set_paths(const std::string &shared, const std::string &local) {
  *  @param[in] local: use the local path (true) or the shared path (false)
  */
 std::string new_file(bool local) {
-    const fs::path &dir = runDir(local);
-    const long n = state.nFiles++;
-    return (dir / ("f" + std::to_string(n) + ".cmp")).string();
+    std::string file;
+#pragma omp critical(scratch)
+    {
+        file = (runDir(local) / ("f" + std::to_string(state.nFiles++) + ".cmp")).string();
+        Counters &c = state.counters;
+        c.liveFiles++;
+        if (c.liveFiles > c.maxLiveFiles) c.maxLiveFiles = c.liveFiles;
+    }
+    return file;
 }
 
 /** @brief Write a tree to a new scratch file (compact format), timed and counted
@@ -127,7 +149,7 @@ template <int D, typename T> std::string store_tree(const FunctionTree<D, T> &tr
     Timer timer;
     const std::string file = new_file(local);
     tree.saveCompact(file);
-    const long bytes = static_cast<long>(fs::file_size(file));
+    const long bytes = fileBytes(file);
     timer.stop();
 #pragma omp critical(scratch)
     {
@@ -135,8 +157,6 @@ template <int D, typename T> std::string store_tree(const FunctionTree<D, T> &tr
         c.stores++;
         c.bytesWritten += bytes;
         c.ioTime += timer.elapsed();
-        c.liveFiles++;
-        if (c.liveFiles > c.maxLiveFiles) c.maxLiveFiles = c.liveFiles;
     }
     return file;
 }
@@ -145,7 +165,7 @@ template <int D, typename T> std::string store_tree(const FunctionTree<D, T> &tr
 template <int D, typename T> void load_tree(FunctionTree<D, T> &tree, const std::string &file) {
     Timer timer;
     tree.loadCompact(file);
-    const long bytes = static_cast<long>(fs::file_size(file));
+    const long bytes = fileBytes(file);
     timer.stop();
 #pragma omp critical(scratch)
     {
@@ -162,7 +182,7 @@ void remove_file(const std::string &file) {
     const bool removed = fs::remove(file, ec);
 #pragma omp critical(scratch)
     {
-        if (removed and not ec) state.counters.liveFiles--;
+        if (removed) state.counters.liveFiles--;
     }
 }
 
