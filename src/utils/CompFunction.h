@@ -25,7 +25,10 @@
 
 #pragma once
 
+#include <string>
+
 #include "mpi_utils.h"
+#include "scratch.h"
 #include "trees/FunctionTreeVector.h"
 
 using namespace Eigen;
@@ -88,6 +91,9 @@ public:
     }
 
     ~TreePtr() {
+        if (this->hasFiles)
+            for (int i = 0; i < 4; i++)
+                if (not this->files[i].empty()) scratch::remove_file(this->files[i]);
         if (this->shared_mem_real != nullptr) delete this->shared_mem_real;
         if (this->shared_mem_cplx != nullptr) delete this->shared_mem_cplx;
         for (int i = 0; i < 4; i++) {
@@ -107,6 +113,14 @@ public:
     int *Nchunks = data.Nchunks;
 
     bool is_shared = false;
+
+    // Scratch offload (see offload()): the trees may be kept in files, owned by this object
+    std::string files[4];           ///< file of each component ("" = component had no tree)
+    CompFunctionData<D> storedData; ///< data at store time; type and Ncomp are restored from it
+    int storedNNodes{0};            ///< number of nodes at store time
+    int storedSizeNodes{0};         ///< size in kB at store time
+    bool offloaded{false};          ///< the trees are not in memory
+    bool hasFiles{false};           ///< the files exist
     friend class CompFunction<D>;
 
 protected:
@@ -172,6 +186,9 @@ public:
     int crop(double prec, bool absPrec = true);
     void rescale(ComplexDouble c);
     void free();
+    void restore();
+    void release();
+    bool isOffloaded() const { return func_ptr->offloaded; }
     int getSizeNodes() const;
     int getNNodes() const;
     void flushMRAData();
@@ -197,6 +214,7 @@ public:
 };
 
 template <int D> void CopyToComplex(CompFunction<D> &out, const CompFunction<D> &inp);
+template <int D> CompFunction<D> offload(const CompFunction<D> &f, bool local = true);
 template <int D> void deep_copy(CompFunction<D> *out, const CompFunction<D> &inp);
 template <int D> void deep_copy(CompFunction<D> &out, const CompFunction<D> &inp);
 template <int D> void add(CompFunction<D> &out, ComplexDouble a, 

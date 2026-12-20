@@ -32,6 +32,7 @@
 
 #include "treebuilders/project.h"
 #include "trees/FunctionTree.h"
+#include "utils/CompFunction.h"
 #include "utils/scratch.h"
 
 #include "core/InterpolatingBasis.h"
@@ -177,4 +178,75 @@ TEST_CASE("Scratch cleanup at exit", "[.scratch_exit]") {
     const std::string fileShared = scratch::store_tree(a, false);
     REQUIRE(fs::exists(fileLocal)); // both per-run directories are removed by the static destructor at process exit
     REQUIRE(fs::exists(fileShared));
+}
+
+TEST_CASE("Scratch offload", "[scratch]") {
+    using namespace scratch_test;
+    scratch::set_paths(sharedParent, localParent);
+    auto mra = makeMRA();
+    SetdefaultMRA(&mra);
+
+    const double beta = 50.0;
+    auto gauss = [beta](const Coord<3> &r) {
+        const double x = r[0] - 0.3, y = r[1] - 0.4, z = r[2] - 0.5;
+        return std::exp(-beta * (x * x + y * y + z * z));
+    };
+    CompFunction<3> source;
+    project_real(source, gauss, 1.0e-4);
+    const int ncomp = source.Ncomp();
+    const double sqNorm = source.getSquareNorm();
+    const int nNodes = source.getNNodes();
+    const long live = scratch::counters().liveFiles;
+
+    {
+        CompFunction<3> off = offload(source);
+        REQUIRE(off.isOffloaded());
+        REQUIRE(not source.isOffloaded());
+        REQUIRE(source.getSquareNorm() == sqNorm);
+        REQUIRE(source.getNNodes() == nNodes);
+        REQUIRE(off.getNNodes() == nNodes);
+        REQUIRE(off.getSizeNodes() == source.getSizeNodes());
+        REQUIRE(scratch::counters().liveFiles == live + ncomp);
+
+        // a shallow copy made while offloaded sees the restored trees
+        CompFunction<3> copy = off;
+        off.restore();
+        REQUIRE(not copy.isOffloaded());
+        REQUIRE(copy.Ncomp() == ncomp);
+        REQUIRE(copy.getSquareNorm() == sqNorm);
+        REQUIRE(std::abs(dot(copy, source)) == Catch::Approx(sqNorm).epsilon(1.0e-14));
+        off.restore(); // no-op
+        REQUIRE(scratch::counters().liveFiles == live + ncomp);
+
+        // release keeps the files, restore reads them again
+        copy.release();
+        REQUIRE(off.isOffloaded());
+        REQUIRE(off.getNNodes() == nNodes);
+        REQUIRE(scratch::counters().liveFiles == live + ncomp);
+        off.restore();
+        REQUIRE(copy.getSquareNorm() == sqNorm);
+        source.release(); // no files: no-op
+        REQUIRE(not source.isOffloaded());
+
+        // a component without a tree is stored without a file and restored as zero
+        CompFunction<3> g(source.data(), false);
+        g.func_ptr->data.Ncomp = 1;
+        CompFunction<3> gOff = offload(g);
+        REQUIRE(scratch::counters().liveFiles == live + ncomp);
+        gOff.restore();
+        REQUIRE(gOff.Ncomp() == 1);
+        REQUIRE(gOff.getSquareNorm() == 0.0);
+
+        // the type comes from the record, not from the current data
+        CompFunction<3> flip = offload(source);
+        flip.func_ptr->data.isreal = 0;
+        flip.func_ptr->data.iscomplex = 1;
+        flip.restore();
+        REQUIRE(flip.isreal());
+        REQUIRE(not flip.iscomplex());
+        REQUIRE(flip.getSquareNorm() == sqNorm);
+    }
+    REQUIRE(scratch::counters().liveFiles == live);
+
+    scratch::finalize();
 }
