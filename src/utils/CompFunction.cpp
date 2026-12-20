@@ -127,6 +127,17 @@ template <int D> CompFunction<D>::CompFunction(const CompFunction<D> &compfunc) 
     CompC = func_ptr->cplx;
 }
 
+/** @brief Move constructor
+ *
+ * Same as the copy constructor (shallow, no transfer of ownership):
+ * the source keeps its trees and stays valid.
+ */
+template <int D> CompFunction<D>::CompFunction(CompFunction<D> &&compfunc) {
+    func_ptr = compfunc.func_ptr;
+    CompD = func_ptr->real;
+    CompC = func_ptr->cplx;
+}
+
 /** @brief Copy constructor
  *
  * Shallow copy: meta data is copied along with the component pointers,

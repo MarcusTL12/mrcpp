@@ -76,6 +76,15 @@ SCENARIO("Complex values in CompFunction operations", "[comp_function]") {
             REQUIRE(std::imag(dg0_dot) == Catch::Approx(2.0 * n1).epsilon(prec));
         }
     }
+    GIVEN("A function moved into a vector") {
+        CompFunction<3> f = Phi[0];
+        std::vector<CompFunction<3>> v;
+        v.push_back(std::move(f)); // the move constructor was declared but not defined (link error)
+        THEN("it shares the trees and the source stays valid") {
+            REQUIRE(v[0].CompD[0] == Phi[0].CompD[0]);
+            REQUIRE(f.getSquareNorm() == n0);
+        }
+    }
     GIVEN("A real function copied to complex") {
         CompFunction<3> z;
         CopyToComplex(z, Phi[1]);
