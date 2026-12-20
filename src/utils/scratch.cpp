@@ -77,7 +77,9 @@ std::string runDirName() {
 
 /* Absolute path with symlinks resolved and no trailing separator, so one directory has one spelling */
 fs::path normalPath(const std::string &path) {
-    fs::path p = fs::weakly_canonical(fs::absolute(path));
+    std::error_code ec;
+    fs::path p = fs::weakly_canonical(fs::absolute(path), ec);
+    if (ec) MSG_ABORT("Invalid scratch path " << path << ": " << ec.message());
     if (not p.has_filename()) p = p.parent_path();
     return p;
 }
