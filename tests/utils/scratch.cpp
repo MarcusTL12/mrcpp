@@ -1,0 +1,141 @@
+/*
+ * MRCPP, a numerical library based on multiresolution analysis and
+ * the multiwavelet basis which provide low-scaling algorithms as well as
+ * rigorous error control in numerical computations.
+ * Copyright (C) 2021 Stig Rune Jensen, Jonas Juselius, Luca Frediani and contributors.
+ *
+ * This file is part of MRCPP.
+ *
+ * MRCPP is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * MRCPP is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with MRCPP.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ * For information on the complete list of contributors to MRCPP, see:
+ * <https://mrcpp.readthedocs.io/>
+ */
+
+#include <filesystem>
+#include <string>
+#include <unistd.h>
+
+#include "catch2/catch_all.hpp"
+
+#include "treebuilders/project.h"
+#include "trees/FunctionTree.h"
+#include "utils/scratch.h"
+
+#include "core/InterpolatingBasis.h"
+#include "functions/GaussFunc.h"
+#include "trees/BoundingBox.h"
+#include "trees/MultiResolutionAnalysis.h"
+
+using namespace mrcpp;
+namespace fs = std::filesystem;
+
+/* Both cases use the parents below; tests/expect_cleanup.cmake checks that nothing is left in them. */
+
+namespace scratch_test {
+
+const std::string sharedParent = "scratch_test_shared";
+const std::string localParent = "scratch_test_local";
+
+MultiResolutionAnalysis<3> makeMRA() {
+    BoundingBox<3> box(-1, {-1, -1, -1}, {2, 2, 2});
+    InterpolatingBasis basis(5);
+    return MultiResolutionAnalysis<3>(box, basis);
+}
+
+void projectGauss(FunctionTree<3> &tree, double x0) {
+    const double beta = 50.0;
+    Coord<3> pos{x0, x0 + 0.1, x0 + 0.2};
+    GaussFunc<3> func(beta, std::pow(beta / pi, 1.5), pos);
+    project<3>(1.0e-4, tree, func);
+}
+
+std::string runDir(const std::string &parent) {
+    char host[256];
+    if (gethostname(host, sizeof(host)) != 0) host[0] = '\0';
+    host[sizeof(host) - 1] = '\0';
+    const std::string name = "mrcpp_" + std::string(host) + "_" + std::to_string(getpid()) + "_r0";
+    return (fs::absolute(parent) / name).string();
+}
+
+} // namespace scratch_test
+
+TEST_CASE("Scratch context", "[scratch]") {
+    using namespace scratch_test;
+    scratch::set_paths(sharedParent, localParent);
+    auto mra = makeMRA();
+    FunctionTree<3> a(mra);
+    FunctionTree<3> b(mra);
+    projectGauss(a, 0.3);
+    projectGauss(b, -0.2);
+
+    const scratch::Counters before = scratch::counters();
+    const std::string fileLocal = scratch::store_tree(a, true);
+    const std::string fileShared = scratch::store_tree(b, false);
+    const scratch::Counters after = scratch::counters();
+
+    REQUIRE(fileLocal != fileShared);
+    REQUIRE(fs::exists(fileLocal));
+    REQUIRE(fs::exists(fileShared));
+    REQUIRE(fs::path(fileLocal).parent_path() == fs::path(runDir(localParent)));
+    REQUIRE(fs::path(fileShared).parent_path() == fs::path(runDir(sharedParent)));
+
+    const long sizes = static_cast<long>(fs::file_size(fileLocal) + fs::file_size(fileShared));
+    REQUIRE(after.stores == before.stores + 2);
+    REQUIRE(after.liveFiles == before.liveFiles + 2);
+    REQUIRE(after.bytesWritten == before.bytesWritten + sizes);
+    REQUIRE(after.maxLiveFiles >= after.liveFiles);
+
+    FunctionTree<3> c(mra);
+    scratch::load_tree(c, fileLocal);
+    const scratch::Counters loaded = scratch::counters();
+    REQUIRE(loaded.loads == after.loads + 1);
+    REQUIRE(loaded.bytesRead == after.bytesRead + static_cast<long>(fs::file_size(fileLocal)));
+    REQUIRE(c.getSquareNorm() == a.getSquareNorm());
+
+    scratch::remove_file(fileLocal);
+    REQUIRE(not fs::exists(fileLocal));
+    REQUIRE(scratch::counters().liveFiles == after.liveFiles - 1);
+    scratch::remove_file(fileLocal);
+    REQUIRE(scratch::counters().liveFiles == after.liveFiles - 1);
+
+    scratch::finalize();
+    REQUIRE(not fs::exists(runDir(sharedParent)));
+    REQUIRE(not fs::exists(runDir(localParent)));
+    REQUIRE(fs::exists(fs::absolute(sharedParent)));
+    REQUIRE(fs::exists(fs::absolute(localParent)));
+    scratch::remove_file(fileShared); // the directory is already gone
+    REQUIRE(scratch::counters().liveFiles == 0);
+
+    const std::string again = scratch::store_tree(a, true);
+    REQUIRE(fs::exists(again));
+    scratch::remove_file(again);
+
+    scratch::finalize();
+    scratch::finalize();
+    REQUIRE(not fs::exists(runDir(localParent)));
+    scratch::set_paths(sharedParent, localParent);
+}
+
+TEST_CASE("Scratch cleanup at exit", "[.scratch_exit]") {
+    using namespace scratch_test;
+    scratch::set_paths(sharedParent, localParent);
+    auto mra = makeMRA();
+    FunctionTree<3> a(mra);
+    projectGauss(a, 0.3);
+    const std::string fileLocal = scratch::store_tree(a, true);
+    const std::string fileShared = scratch::store_tree(a, false);
+    REQUIRE(fs::exists(fileLocal)); // both per-run directories are removed by the static destructor at process exit
+    REQUIRE(fs::exists(fileShared));
+}
