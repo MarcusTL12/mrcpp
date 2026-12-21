@@ -238,13 +238,7 @@ template <int D> double CompFunction<D>::norm() const {
     if (norm > 0.0) norm = std::sqrt(norm);
     return norm;
 }
-/** @brief Offloaded functions have no trees in memory: abort in the routines that cannot handle them */
-template <int D> static void abortIfOffloaded(const CompFunction<D> &f) {
-    if (f.isOffloaded()) MSG_ABORT("Function is offloaded to scratch");
-}
-
 template <int D> double CompFunction<D>::getSquareNorm() const {
-    abortIfOffloaded(*this);
     double norm = 0.0;
     for (int i = 0; i < Ncomp(); i++) {
         if (isreal() and CompD[i] != nullptr) {
@@ -328,11 +322,21 @@ template <int D> void CompFunction<D>::free() {
  *  copy of it dies) and no trees (isOffloaded); restore() reads them back in place, release() drops them again.
  *  A component without a tree is stored as no file and restored as a zero tree.
  *
+ *  The caller is responsible for restoring an offloaded function before it is used: like a freed
+ *  function it has Ncomp = 0 and null trees, and no CompFunction routine checks for it. Most routines
+ *  then silently give zero (e.g. multiply, crop, rescale, send_function, Bank deposit) or crash
+ *  (e.g. integrate, rotate, calc_overlap_matrix). Only getNNodes and getSizeNodes are meaningful:
+ *  they return the stored counts, so they cannot be used to test for an empty function.
+ *
+ *  MPI: local to the calling rank (no communication); offload only functions this rank owns.
+ *  Not for functions in MPI shared memory (aborts).
+ *
+ *  @param[in] f: function to store; aborts if it is shared or already offloaded
  *  @param[in] local: use the local scratch path (true) or the shared path (false)
  */
 template <int D> CompFunction<D> offload(const CompFunction<D> &f, bool local) {
     if (f.isShared()) MSG_ABORT("Cannot offload a function in shared memory");
-    abortIfOffloaded(f);
+    if (f.isOffloaded()) MSG_ABORT("Function is already offloaded");
     std::string files[4];
     for (int i = 0; i < f.Ncomp(); i++) {
         if (f.isreal() and f.CompD[i] != nullptr) files[i] = scratch::store_tree(f.real(i), local);
@@ -356,7 +360,11 @@ template <int D> CompFunction<D> offload(const CompFunction<D> &f, bool local) {
     return out;
 }
 
-/** @brief Read an offloaded function back into memory (all copies sharing the TreePtr see it), the files are kept */
+/** @brief Read an offloaded function back into memory, in place; the files are kept
+ *
+ *  All shallow copies sharing the TreePtr see the restored trees. Type and Ncomp are taken from the
+ *  stored data; the other metadata (e.g. c1, conj) is the current one. No-op if not offloaded.
+ */
 template <int D> void CompFunction<D>::restore() {
     auto &p = *func_ptr;
     if (not p.offloaded) return;
@@ -376,7 +384,11 @@ template <int D> void CompFunction<D>::restore() {
     p.offloaded = false;
 }
 
-/** @brief Delete the trees of a function that has files, keep the files (inverse of restore) */
+/** @brief Delete the trees of a function that has files, keep the files (inverse of restore)
+ *
+ *  Changes made since restore() are lost (nothing is written back). Every shallow copy sharing the
+ *  TreePtr loses its trees too: drop or stop using the copies first. No-op for a function without files.
+ */
 template <int D> void CompFunction<D>::release() {
     auto &p = *func_ptr;
     if (p.offloaded or not p.hasFiles) return;
@@ -634,8 +646,6 @@ template <int D> void CopyToComplex(CompFunction<D> &out, const CompFunction<D> 
  * Deep copy: meta data is copied along with the content of each component.
  */
 template <int D> void deep_copy(CompFunction<D> *out, const CompFunction<D> &inp) {
-    abortIfOffloaded(*out);
-    abortIfOffloaded(inp);
     out->func_ptr->data = inp.func_ptr->data;
     out->alloc(inp.Ncomp());
     if (inp.getNNodes() == 0) return;
@@ -653,8 +663,6 @@ template <int D> void deep_copy(CompFunction<D> *out, const CompFunction<D> &inp
  * Deep copy: meta func_ptr->data is copied along with the content of each component.
  */
 template <int D> void deep_copy(CompFunction<D> &out, const CompFunction<D> &inp) {
-    abortIfOffloaded(out);
-    abortIfOffloaded(inp);
     out.func_ptr->data = inp.func_ptr->data;
     out.alloc(inp.Ncomp());
     if (inp.getNNodes() == 0) return;
@@ -673,9 +681,6 @@ template <int D> void deep_copy(CompFunction<D> &out, const CompFunction<D> &inp
  *
  */
 template <int D> void add(CompFunction<D> &out, ComplexDouble a, CompFunction<D> inp_a, ComplexDouble b, CompFunction<D> inp_b, double prec, bool conjugate) {
-    abortIfOffloaded(out);
-    abortIfOffloaded(inp_a);
-    abortIfOffloaded(inp_b);
     std::vector<ComplexDouble> coefs(2);
     coefs[0] = a;
     coefs[1] = b;
@@ -692,8 +697,6 @@ template <int D> void add(CompFunction<D> &out, ComplexDouble a, CompFunction<D>
  * OMP parallel, but not MPI parallel
  */
 template <int D> void linear_combination(CompFunction<D> &out, const std::vector<ComplexDouble> &c, std::vector<CompFunction<D>> &inp, double prec, bool conjugate) {
-    abortIfOffloaded(out);
-    for (const auto &f : inp) abortIfOffloaded(f);
     double thrs = MachineZero;
     bool need_to_add = not(out.isShared()) or mpi::share_master();
     bool share = out.isShared();
@@ -950,8 +953,6 @@ template <int D> void multiply(CompFunction<D> &out, FunctionTree<D, ComplexDoub
  *
  */
 template <int D> ComplexDouble dot(CompFunction<D> bra, CompFunction<D> ket) {
-    abortIfOffloaded(bra);
-    abortIfOffloaded(ket);
     if (bra.func_ptr->conj or ket.func_ptr->conj) MSG_ABORT("Not implemented");
     ComplexDouble dotprodtot = 0.0;
     for (int comp = 0; comp < bra.Ncomp(); comp++) {

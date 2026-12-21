@@ -188,9 +188,9 @@ public:
     void free();
     void restore();
     void release();
-    bool isOffloaded() const { return func_ptr->offloaded; }
-    int getSizeNodes() const;
-    int getNNodes() const;
+    bool isOffloaded() const { return func_ptr->offloaded; } ///< trees only in scratch files (see offload): restore before use
+    int getSizeNodes() const;                                ///< the stored size while offloaded
+    int getNNodes() const;                                   ///< the stored count while offloaded
     void flushMRAData();
     void flushFuncData();
     CompFunctionData<D> getFuncData() const;
