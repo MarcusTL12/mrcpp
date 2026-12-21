@@ -91,9 +91,8 @@ public:
     }
 
     ~TreePtr() {
-        if (this->hasFiles)
-            for (int i = 0; i < 4; i++)
-                if (not this->files[i].empty()) scratch::remove_file(this->files[i]);
+        for (int i = 0; i < 4; i++)
+            if (not this->files[i].empty()) scratch::remove_file(this->files[i]);
         if (this->shared_mem_real != nullptr) delete this->shared_mem_real;
         if (this->shared_mem_cplx != nullptr) delete this->shared_mem_cplx;
         for (int i = 0; i < 4; i++) {

@@ -322,11 +322,9 @@ template <int D> void CompFunction<D>::free() {
  *  copy of it dies) and no trees (isOffloaded); restore() reads them back in place, release() drops them again.
  *  A component without a tree is stored as no file and restored as a zero tree.
  *
- *  The caller is responsible for restoring an offloaded function before it is used: like a freed
- *  function it has Ncomp = 0 and null trees, and no CompFunction routine checks for it. Most routines
- *  then silently give zero (e.g. multiply, crop, rescale, send_function, Bank deposit) or crash
- *  (e.g. integrate, rotate, calc_overlap_matrix). Only getNNodes and getSizeNodes are meaningful:
- *  they return the stored counts, so they cannot be used to test for an empty function.
+ *  The caller is responsible for restoring an offloaded function before it is used: to every routine
+ *  except getNNodes and getSizeNodes (which return the stored counts) it looks like a freed function.
+ *  The name is kept on the returned object only: copies of a CompFunction do not carry it.
  *
  *  MPI: local to the calling rank (no communication); offload only functions this rank owns.
  *  Not for functions in MPI shared memory (aborts).
@@ -337,21 +335,19 @@ template <int D> void CompFunction<D>::free() {
 template <int D> CompFunction<D> offload(const CompFunction<D> &f, bool local) {
     if (f.isShared()) MSG_ABORT("Cannot offload a function in shared memory");
     if (f.isOffloaded()) MSG_ABORT("Function is already offloaded");
+    if (f.isreal() and f.iscomplex()) MSG_ABORT("Cannot offload a function that is both real and complex");
     std::string files[4];
     for (int i = 0; i < f.Ncomp(); i++) {
         if (f.isreal() and f.CompD[i] != nullptr) files[i] = scratch::store_tree(f.real(i), local);
         if (f.iscomplex() and f.CompC[i] != nullptr) files[i] = scratch::store_tree(f.complex(i), local);
     }
-    CompFunction<D> out(f.data(), false); // sets Ncomp to zero
+    auto out = f.paramCopy(); // Ncomp and Nchunks are zero, no trees
     auto &p = *out.func_ptr;
     p.storedData = f.data();
-    p.storedData.shared = 0;
     for (int i = 0; i < 4; i++) {
         p.storedData.Nchunks[i] = 0;
-        p.Nchunks[i] = 0;
         p.files[i] = files[i];
     }
-    p.share = 0;
     p.storedNNodes = f.getNNodes();
     p.storedSizeNodes = f.getSizeNodes();
     p.offloaded = true;

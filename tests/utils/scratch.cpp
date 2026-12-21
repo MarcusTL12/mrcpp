@@ -225,6 +225,7 @@ TEST_CASE("Scratch offload", "[scratch]") {
         REQUIRE(scratch::counters().liveFiles == live + ncomp);
         off.restore();
         REQUIRE(copy.getSquareNorm() == sqNorm);
+        REQUIRE(std::abs(dot(copy, source)) == Catch::Approx(sqNorm).epsilon(1.0e-14));
         source.release(); // no files: no-op
         REQUIRE(not source.isOffloaded());
 
@@ -245,8 +246,49 @@ TEST_CASE("Scratch offload", "[scratch]") {
         REQUIRE(flip.isreal());
         REQUIRE(not flip.iscomplex());
         REQUIRE(flip.getSquareNorm() == sqNorm);
+        REQUIRE(std::abs(dot(flip, source)) == Catch::Approx(sqNorm).epsilon(1.0e-14));
+
+        // the meta data of the input is on the returned function; restore keeps the current one
+        CompFunction<3> m;
+        deep_copy(m, source);
+        m.func_ptr->data.c1[0] = {0.5, 0.25};
+        m.func_ptr->data.rank = 3;
+        m.func_ptr->data.conj = 1;
+        CompFunction<3> mOff = offload(m);
+        REQUIRE(mOff.func_ptr->data.c1[0] == ComplexDouble(0.5, 0.25));
+        REQUIRE(mOff.func_ptr->data.rank == 3);
+        REQUIRE(mOff.conj() == 1);
+        mOff.func_ptr->data.c1[0] = {2.0, 0.0};
+        mOff.restore();
+        REQUIRE(mOff.Ncomp() == ncomp);
+        REQUIRE(mOff.func_ptr->data.c1[0] == ComplexDouble(2.0, 0.0));
+        REQUIRE(mOff.func_ptr->data.rank == 3);
+        REQUIRE(mOff.conj() == 1);
+        REQUIRE(mOff.real(0).getSquareNorm() == source.real(0).getSquareNorm());
     }
     REQUIRE(scratch::counters().liveFiles == live);
 
     scratch::finalize();
+}
+
+/* Hidden cases that must end in MSG_ABORT (tests/utils/CMakeLists.txt, tests/expect_abort.cmake). They store
+ * nothing, so no scratch files are left behind. */
+
+TEST_CASE("Scratch offload abort, shared", "[.scratch_abort_shared]") {
+    CompFunction<3> f;
+    f.func_ptr->data.shared = 1;
+    offload(f);
+}
+
+TEST_CASE("Scratch offload abort, offloaded", "[.scratch_abort_offloaded]") {
+    CompFunction<3> f;
+    CompFunction<3> off = offload(f);
+    offload(off);
+}
+
+TEST_CASE("Scratch offload abort, real and complex", "[.scratch_abort_both]") {
+    CompFunction<3> f;
+    f.func_ptr->data.isreal = 1;
+    f.func_ptr->data.iscomplex = 1;
+    offload(f);
 }

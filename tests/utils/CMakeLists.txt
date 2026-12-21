@@ -17,4 +17,17 @@ if(NOT ENABLE_MPI)
             ${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_BINDIR}/mrcpp-tests "[.scratch_exit]"
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
   set_tests_properties(scratch scratch_exit PROPERTIES LABELS "scratch;short" RESOURCE_LOCK scratch_test_dirs)
+
+  set(_scratch_abort_shared "Cannot offload a function in shared memory")
+  set(_scratch_abort_offloaded "Function is already offloaded")
+  set(_scratch_abort_both "both real and complex")
+  # Hidden cases that must end in MSG_ABORT (see tests/expect_abort.cmake)
+  foreach(_case shared offloaded both)
+    add_test(NAME scratch_abort_${_case}
+      COMMAND ${CMAKE_COMMAND} "-DEXPECTED=${_scratch_abort_${_case}}"
+              -P ${PROJECT_SOURCE_DIR}/tests/expect_abort.cmake --
+              ${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_BINDIR}/mrcpp-tests "[.scratch_abort_${_case}]"
+      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(scratch_abort_${_case} PROPERTIES LABELS "scratch;short")
+  endforeach()
 endif()
