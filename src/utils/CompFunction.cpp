@@ -344,10 +344,7 @@ template <int D> CompFunction<D> offload(const CompFunction<D> &f, bool local) {
     auto out = f.paramCopy(); // Ncomp and Nchunks are zero, no trees
     auto &p = *out.func_ptr;
     p.storedData = f.data();
-    for (int i = 0; i < 4; i++) {
-        p.storedData.Nchunks[i] = 0;
-        p.files[i] = files[i];
-    }
+    for (int i = 0; i < 4; i++) p.files[i] = files[i];
     p.storedNNodes = f.getNNodes();
     p.storedSizeNodes = f.getSizeNodes();
     p.offloaded = true;
